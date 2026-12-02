@@ -14,8 +14,8 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
+import androidx.fragment.app.FragmentManager;
 import androidx.leanback.widget.BaseGridView;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
@@ -36,6 +36,7 @@ import java.util.List;
 
 public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.OnClickListener, ArrayAdapter.OnClickListener, EpisodeAdapter.OnClickListener {
 
+    private static final String TAG = "episodeList";
     private final List<Integer> segmentStarts;
 
     private DialogEpisodeListBinding binding;
@@ -64,9 +65,15 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
         return this;
     }
 
-    public void show(FragmentActivity activity) {
-        for (Fragment fragment : activity.getSupportFragmentManager().getFragments()) if (fragment instanceof EpisodeListDialog) return;
-        show(activity.getSupportFragmentManager(), null);
+    public static boolean isShowing(FragmentActivity activity) {
+        return activity.getSupportFragmentManager().findFragmentByTag(TAG) != null;
+    }
+
+    public boolean show(FragmentActivity activity) {
+        FragmentManager manager = activity.getSupportFragmentManager();
+        if (manager.isStateSaved() || isShowing(activity)) return false;
+        showNow(manager, TAG);
+        return true;
     }
 
     @Override
@@ -83,9 +90,11 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
     protected void initView() {
         panelWidth = getPanelWidth();
         setRecyclerView();
-        flagAdapter.addAll(flags == null ? new ArrayList<>() : flags);
-        setEpisodes(getSelectedFlag());
-        binding.flag.setSelectedPosition(flagAdapter.getPosition());
+        if (flags == null || flags.isEmpty()) return;
+        flagAdapter.addAll(flags);
+        int position = flagAdapter.getPosition();
+        binding.flag.setSelectedPosition(position);
+        setEpisodes(flagAdapter.get(position));
     }
 
     private void setRecyclerView() {
@@ -108,7 +117,9 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
         binding.array.addOnChildViewHolderSelectedListener(new androidx.leanback.widget.OnChildViewHolderSelectedListener() {
             @Override
             public void onChildViewHolderSelected(@NonNull RecyclerView parent, @Nullable RecyclerView.ViewHolder child, int position, int subposition) {
-                if (child != null && position >= 0 && position < segmentStarts.size()) scrollToEpisode(segmentStarts.get(position), false);
+                if (parent.hasFocus() && child != null && position >= 0 && position < segmentStarts.size()) {
+                    binding.episode.setSelectedPosition(segmentStarts.get(position));
+                }
             }
         });
     }
@@ -120,11 +131,6 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
 
     private int getEpisodeContentWidth() {
         return panelWidth - ResUtil.dp2px(40);
-    }
-
-    private Flag getSelectedFlag() {
-        if (flagAdapter == null || flagAdapter.getItemCount() == 0) return null;
-        return flagAdapter.get(flagAdapter.getPosition());
     }
 
     private void setEpisodes(Flag flag) {
@@ -215,14 +221,8 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
 
     private void focusPosition(BaseGridView grid, int position) {
         if (grid.getAdapter() == null || grid.getAdapter().getItemCount() == 0) return;
-        position = Math.max(0, Math.min(position, grid.getAdapter().getItemCount() - 1));
-        int target = position;
-        grid.setSelectedPosition(target);
-        grid.post(() -> {
-            RecyclerView.ViewHolder holder = grid.findViewHolderForAdapterPosition(target);
-            if (holder != null) holder.itemView.requestFocus();
-            else grid.requestFocus();
-        });
+        int target = Math.max(0, Math.min(position, grid.getAdapter().getItemCount() - 1));
+        grid.setSelectedPosition(target, holder -> holder.itemView.requestFocus());
     }
 
     private boolean isVisible(View view) {
@@ -236,7 +236,7 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
     private void scrollToSelectedEpisode() {
         int position = episodeAdapter.getPosition();
         scrollToSegment(position);
-        scrollToEpisode(position, true);
+        focusPosition(binding.episode, position);
     }
 
     private void scrollToSegment(int episodePosition) {
@@ -244,16 +244,6 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
         int target = 0;
         for (int i = 0; i < segmentStarts.size(); i++) if (episodePosition >= segmentStarts.get(i)) target = i;
         binding.array.setSelectedPosition(target);
-        binding.array.scrollToPosition(target);
-    }
-
-    private void scrollToEpisode(int position, boolean requestFocus) {
-        if (position < 0 || position >= episodeAdapter.getItemCount()) return;
-        binding.episode.post(() -> {
-            if (binding == null) return;
-            binding.episode.setSelectedPosition(position);
-            if (requestFocus) binding.episode.requestFocus();
-        });
     }
 
     @Override
@@ -265,7 +255,7 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
 
     @Override
     public void onItemClick(Episode item) {
-        ((EpisodeAdapter.OnClickListener) requireActivity()).onItemClick(item);
+        if (!item.isSelected()) ((EpisodeAdapter.OnClickListener) requireActivity()).onItemClick(item);
         dismiss();
     }
 
@@ -302,9 +292,11 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
         super.onStart();
         Window window = getDialog() == null ? null : getDialog().getWindow();
         if (window == null || binding == null) return;
-        window.getDecorView().setPadding(0, 0, 0, 0);
+        if (flagAdapter.getItemCount() == 0) {
+            dismiss();
+            return;
+        }
         clearParentPaddingAndFillHeight();
-        window.setGravity(Gravity.END | Gravity.BOTTOM);
         WindowManager.LayoutParams params = window.getAttributes();
         params.width = panelWidth;
         params.height = WindowManager.LayoutParams.MATCH_PARENT;
@@ -312,30 +304,26 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
         params.x = 0;
         params.y = 0;
         window.setAttributes(params);
-        window.setLayout(panelWidth, WindowManager.LayoutParams.MATCH_PARENT);
-        binding.getRoot().post(() -> {
-            clearParentPaddingAndFillHeight();
-            window.setLayout(panelWidth, WindowManager.LayoutParams.MATCH_PARENT);
-        });
     }
 
     private void clearParentPaddingAndFillHeight() {
         View view = binding.getRoot();
-        fillHeight(view);
+        int screenHeight = ResUtil.getScreenHeight(requireContext());
+        fillHeight(view, screenHeight);
         while (view.getParent() instanceof View parent) {
             if (parent instanceof ViewGroup group) group.setPadding(0, 0, 0, 0);
-            fillHeight(parent);
+            fillHeight(parent, screenHeight);
             view = parent;
         }
     }
 
-    private void fillHeight(View view) {
+    private void fillHeight(View view, int screenHeight) {
         ViewGroup.LayoutParams params = view.getLayoutParams();
-        if (params != null) {
+        if (params != null && (params.width != ViewGroup.LayoutParams.MATCH_PARENT || params.height != ViewGroup.LayoutParams.MATCH_PARENT)) {
             params.width = ViewGroup.LayoutParams.MATCH_PARENT;
             params.height = ViewGroup.LayoutParams.MATCH_PARENT;
             view.setLayoutParams(params);
         }
-        view.setMinimumHeight(ResUtil.getScreenHeight(requireContext()));
+        if (view.getMinimumHeight() != screenHeight) view.setMinimumHeight(screenHeight);
     }
 }

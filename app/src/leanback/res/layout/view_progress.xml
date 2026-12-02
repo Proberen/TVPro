@@ -10,7 +10,9 @@
         android:layout_height="wrap_content"
         android:layout_gravity="center"
         android:indeterminate="true"
-        app:indicatorColor="@color/white" />
+        app:indicatorColor="@color/guanying_focus"
+        app:indicatorSize="28dp"
+        app:trackThickness="3dp" />
 
     <com.google.android.material.textview.MaterialTextView
         android:id="@+id/traffic"
@@ -18,7 +20,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="center"
         android:layout_marginTop="40dp"
-        android:textColor="@color/white"
+        android:textColor="@color/guanying_muted"
         android:textSize="16sp"
         android:visibility="gone"
         tools:text="120 KB/s"

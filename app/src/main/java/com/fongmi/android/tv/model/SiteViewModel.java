@@ -126,11 +126,19 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void detailContent(String key, String id) {
-        execute(TaskType.RESULT, result, () -> SiteApi.detailContent(key, id));
+        detailContent(() -> SiteApi.detailContent(key, id));
+    }
+
+    public void detailContent(Callable<Result> load) {
+        execute(TaskType.RESULT, result, load);
     }
 
     public void playerContent(String key, String flag, String id) {
-        execute(TaskType.PLAYER, player, () -> SiteApi.playerContent(key, flag, id));
+        playerContent(() -> SiteApi.playerContent(key, flag, id));
+    }
+
+    public void playerContent(Callable<Result> load) {
+        execute(TaskType.PLAYER, player, load);
     }
 
     public void searchContent(Site site, String keyword, boolean quick, String page) {

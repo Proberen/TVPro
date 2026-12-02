@@ -41,9 +41,12 @@ import org.jupnp.support.renderingcontrol.lastchange.RenderingControlLastChangeP
 
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 public class DLNARendererService extends AndroidUpnpServiceImpl implements ServiceConnection {
 
+    private static volatile CompletableFuture<String> registeredName = new CompletableFuture<>();
     private final IBinder binder = new LocalBinder();
 
     private volatile PlayerManager player;
@@ -61,6 +64,10 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
 
     public static void stop(Context context) {
         context.stopService(new Intent(context, DLNARendererService.class));
+    }
+
+    public static String awaitRegisteredName() throws Exception {
+        return registeredName.get(4, TimeUnit.SECONDS);
     }
 
     @Override
@@ -87,7 +94,9 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
         try {
             LocalDevice device = new LocalDevice(identity, type, details, new LocalService[]{avTransport, connManager, renderControl});
             upnpService.getRegistry().addDevice(device);
-        } catch (Exception ignored) {
+            registeredName.complete(device.getDetails().getFriendlyName());
+        } catch (Exception error) {
+            registeredName.completeExceptionally(new IllegalStateException("投屏接收器注册失败", error));
         }
     }
 
@@ -131,6 +140,8 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
 
     @Override
     public void onDestroy() {
+        registeredName.completeExceptionally(new IllegalStateException("投屏接收器已停止"));
+        registeredName = new CompletableFuture<>();
         unbindPlaybackService();
         super.onDestroy();
     }

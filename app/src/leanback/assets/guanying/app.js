@@ -1,0 +1,2914 @@
+(function () {
+  'use strict';
+
+  var surface = document.getElementById('surface');
+  var screen = document.getElementById('screen');
+  var topbar = document.getElementById('topbar');
+  var overlay = document.getElementById('overlay');
+  var notice = document.getElementById('notice');
+  var updateBadge = document.getElementById('update-badge');
+  var playStatus = document.getElementById('play-status');
+  var release = {}, autoChecked = false, updateRead = 0, updateTimer, releaseReturn;
+  var revision = 0;
+  var sourceRead = 0;
+  var sourceRefreshPending = false;
+  var sources = { active: '', list: [], enabled: [], status: 'idle', error: '' };
+  var home = {};
+  var shelf = {};
+  var heroResume = { record: null, ticket: 0, settled: false };
+  var theme = window.TVProTheme;
+  var savedTheme = theme.current;
+  var themeWrite = 0;
+  var themeSaving = false;
+  var suggestionSeq = 0;
+  var rankGroup = { id: 'douban_rank', name: '豆瓣榜单', subs: [] };
+  var tabs = { home: page('home'), category: page('category'), search: page('search'), more: page('more') };
+  var view = tabs.home;
+  var stack = [];
+  var painted = null;
+  var modal = null;
+  var changingSource = false;
+  var openingPlay = null;
+  var nativePending = null;
+  var followPending = Object.create(null);
+  var playedKey = '';
+  var returningFromPlayer = false;
+  var shelfTimer;
+  var initialFocus = true;
+  var noticeTimer;
+  var focusIndex;
+  var savingPlayback = false;
+  var detailRun = null;
+  var lineQualities = new WeakMap();
+  var featureGroups = [
+    { label: '观影空间', items: [
+      { id: 'live', label: '直播频道', icon: 'M3 5h18v13H3z M8 21h8 M10 9l5 3-5 3z' },
+      { id: 'history', label: '播放历史', icon: 'M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l3 2' },
+      { id: 'keep', label: '我的收藏', icon: 'M6 3h12v18l-6-4-6 4z' },
+      { id: 'files', label: '本地文件', icon: 'M3 6h7l2 3h9v11H3z' }
+    ] },
+    { label: '互联与设置', items: [
+      { id: 'settings', label: '设置中心', icon: 'M3 6h5m5 0h8 M3 12h11m5 0h2 M3 18h2m5 0h11 M8 3v6 M16 9v6 M7 15v6' },
+      { id: 'cast', label: '投屏接收', icon: 'M3 9V4h18v15h-7 M3 15a5 5 0 0 1 5 5 M3 11a9 9 0 0 1 9 9 M3 19v1h1' },
+      { id: 'push', label: '链接推送', icon: 'M10 14l4-4 M8 15l-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0 M13 16a3 3 0 0 0 4 0l4-4a3 3 0 0 0-4-4l-1 1' },
+      { id: 'sites', label: '当前站点', icon: 'M3 5h18v14H3z M3 9h18 M7 13h3m3 0h4' }
+    ] }
+  ];
+  var sourceScoped = { home: true, category: true, search: true, detail: true, shelf: true, follow: true, play: true,
+    detailStart: true, folder: true };
+
+  function str(value) {
+    return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+  }
+
+  function array(value) { return Array.isArray(value) ? value : []; }
+  function textValue(value) { return Array.isArray(value) ? value.map(str).filter(Boolean).join(' · ') : str(value); }
+
+  function request(op, args, done) {
+    if (sourceScoped[op] && sources.active) args.source = sources.active;
+    return window.TVProUI.request(op, args, done);
+  }
+
+  function el(tag, cls, value) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (value !== undefined) node.textContent = value;
+    return node;
+  }
+
+  function append(parent, tag, cls, value) {
+    var node = el(tag, cls, value);
+    parent.appendChild(node);
+    return node;
+  }
+
+  function button(parent, key, title, cls, action) {
+    var node = append(parent, 'button', cls, title);
+    node.type = 'button';
+    node.setAttribute('data-key', key);
+    node.onclick = action;
+    return node;
+  }
+
+  function row(parent, cls, tag) {
+    var node = append(parent, tag || 'div', cls);
+    node.setAttribute('data-row', '');
+    return node;
+  }
+
+  function focusedSlice(items, limit, pinned, index) {
+    var visible = items.slice(0, limit);
+    if (pinned && visible[index] !== pinned) {
+      visible = visible.filter(function (item) { return item !== pinned; });
+      visible.splice(Math.min(index, visible.length), 0, pinned);
+      visible.length = Math.min(visible.length, limit);
+    }
+    return visible;
+  }
+
+  function orderButtons(parent, ordered, focused) {
+    // Re-inserting the focused button blurs it in WebView. Move its siblings instead.
+    var anchor = null;
+    for (var i = ordered.length - 1; i >= 0; i--) {
+      var node = ordered[i];
+      if (node !== focused && node.nextSibling !== anchor) { parent.insertBefore(node, anchor); focusIndex = null; }
+      anchor = node;
+    }
+  }
+
+  function scrolling(node, name, axis) {
+    node.setAttribute('data-scroll', name);
+    node.setAttribute('data-axis', axis);
+    return node;
+  }
+
+  function selectMark(node, selected) {
+    var value = selected ? 'true' : 'false';
+    if (node.getAttribute('aria-pressed') !== value) node.setAttribute('aria-pressed', value);
+  }
+  function nameOf(item) { return str(item && item.title) || '未命名影片'; }
+
+  function sourceName(id) {
+    for (var i = 0; i < sources.list.length; i++) {
+      if (str(sources.list[i].id) === id) return str(sources.list[i].name) || id;
+    }
+    return id;
+  }
+
+  function hasSource(id) {
+    return sources.list.some(function (src) { return str(src.id) === id; });
+  }
+
+  function itemKey(item) {
+    return JSON.stringify([str(item.source) || sources.active, str(item.site), str(item.id)]);
+  }
+
+  function valid(item) { return item && str(item.site) && str(item.id); }
+
+  function lastPlaybackKey(item) {
+    var source = str(item.lastSource), site = str(item.lastSite), id = str(item.lastId);
+    return source && site && id ? JSON.stringify([source, site, id]) : '';
+  }
+
+  function sameWork(a, b) {
+    var keyA = itemKey(a), keyB = itemKey(b), lastA = lastPlaybackKey(a), lastB = lastPlaybackKey(b);
+    return keyA === keyB || a.workKey && a.workKey === b.workKey ||
+      lastA === keyB || lastB === keyA || lastA && lastA === lastB;
+  }
+
+  function unique(items, seen) {
+    seen = seen || Object.create(null);
+    return array(items).filter(function (item) {
+      if (!valid(item)) return false;
+      var key = itemKey(item);
+      if (seen[key]) return false;
+      seen[key] = true;
+      return true;
+    });
+  }
+
+  function info(values) {
+    var seen = Object.create(null);
+    return values.map(textValue).filter(function (v) {
+      if (!v || seen[v] || /^评分\s*[：:]\s*0(?:\.0+)?\s*$/.test(v)) return false;
+      seen[v] = true;
+      return true;
+    }).join(' · ');
+  }
+
+  function webUrl(value) {
+    var url = str(value).trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(url)) return '';
+    try { return new URL(url).hostname ? url : ''; } catch (e) { return ''; }
+  }
+
+  function image(parent, options, eager, onload) {
+    var urls = options.map(webUrl).filter(function (url, i, all) { return url && all.indexOf(url) === i; });
+    if (!urls.length) return;
+    var img = append(parent, 'img');
+    img.alt = '';
+    img.draggable = false;
+    img.decoding = 'async';
+    img.setAttribute('loading', eager ? 'eager' : 'lazy');
+    img.setAttribute('fetchpriority', eager ? 'high' : 'low');
+    img.setAttribute('referrerpolicy', 'no-referrer');
+    var index = 0;
+    img.onerror = function () {
+      if (++index < urls.length) img.src = urls[index];
+      else img.remove();
+    };
+    if (onload) img.onload = function () { onload(img); };
+    img.src = urls[0];
+  }
+
+  function backdrop(parent, item, detail) {
+    var frame = append(parent, 'div', 'backdrop');
+    frame.setAttribute('aria-hidden', 'true');
+    var d = detail || {};
+    var wide = d.backdrop || item.backdrop;
+    var poster = item.artworkFallback || d.artworkFallback;
+    image(frame, [wide, d.artworkHero || item.artworkHero, poster, d.poster, item.poster], true, function (img) {
+      frame.classList.toggle('portrait', img.naturalWidth < 960 || img.naturalWidth < img.naturalHeight * 1.25);
+    });
+    return frame;
+  }
+
+  function episodeBadge(value) {
+    var s = str(value).trim();
+    if (!s || /\d{6,}|\d{4}[-/.]\d|期$|^(?:HD|BD|DVD|4K|1080P|720P|正片|预告)/i.test(s)) return '';
+    var m = s.match(/^全\s*0*(\d{1,4})\s*集$/) || s.match(/^0*(\d{1,4})\s*集全$/);
+    if (m && +m[1] > 0 && +m[1] <= 2000) return '全 ' + (+m[1]) + ' 集';
+    m = s.match(/^(?:更新至|更至|连载至)\s*第?\s*0*(\d{1,4})\s*集$/);
+    if (m && +m[1] > 0 && +m[1] <= 2000) return '更新至第 ' + (+m[1]) + ' 集';
+    return /^(?:已完结|完结|全集完结)$/.test(s) ? '已完结' : '';
+  }
+
+  function toast(message) {
+    clearTimeout(noticeTimer);
+    notice.textContent = message;
+    notice.hidden = false;
+    noticeTimer = setTimeout(function () { notice.hidden = true; }, 3500);
+  }
+
+  function busy(node, active) {
+    ariaBusy(node, active);
+    node.classList.toggle('busy', active);
+    return node;
+  }
+
+  function ariaBusy(node, active) {
+    var value = active ? 'true' : 'false';
+    if (node.getAttribute('aria-busy') !== value) node.setAttribute('aria-busy', value);
+  }
+
+  function stateBlock(parent, title, message, loading) {
+    var box = append(parent, 'section', 'state');
+    box.setAttribute('role', 'status');
+    if (loading) busy(box, true);
+    if (title) append(box, 'h2', '', title);
+    if (message) append(box, 'p', '', message);
+    return box;
+  }
+
+  function card(parent, item, zone, wide, eager) {
+    var identity = itemKey(item);
+    var node = button(parent, zone + ':' + identity, '', 'card' + (wide ? ' landscape' : '') +
+      (item.available === false ? ' unavailable' : ''), function () {
+        openDetail(item);
+        if ((zone === 'watch' || (zone === 'history' && item.state === 'partial')) && item.available !== false &&
+          view.kind === 'detail' && str(item.source) === sources.active && sources.enabled.indexOf(str(item.lastSource || item.source)) >= 0) {
+          view.resumingItem = true;
+          play(item);
+        }
+      });
+    node.setAttribute('data-item', identity);
+    node.setAttribute('data-zone', zone);
+    var art = append(node, 'span', 'art');
+    var title = nameOf(item);
+    append(art, 'span', 'placeholder', title).setAttribute('aria-hidden', 'true');
+    image(art, [wide && item.backdrop, wide && item.artworkThumb, item.artworkFallback, item.poster], eager, wide ? function (img) {
+      img.classList.toggle('portrait', img.naturalHeight > img.naturalWidth);
+    } : null);
+    var badge = item.folder === true ? '文件夹' : item.group === 'movie' ? '' : episodeBadge(item.remarks);
+    if (item.state === 'new') badge = '有新集';
+    if (badge) append(art, 'span', 'badge' + (item.state === 'new' ? ' new' : ''), badge);
+    if (zone === 'category' && view.group && view.group.id === rankGroup.id && Number.isSafeInteger(item.rank) && item.rank > 0) {
+      append(art, 'span', 'badge rank', '第 ' + item.rank + ' 名');
+    }
+    var progress = Math.max(0, Math.min(Number(item.progress) || 0, 100));
+    if (item.state === 'partial' && progress > 0) {
+      append(append(art, 'span', 'progress'), 'b').style.width = progress + '%';
+    }
+    append(node, 'span', 'card-title', title);
+    var site = zone === 'search' ? (item.siteName || item.site) : '';
+    var subtitle = item.label || info([item.meta, !badge ? item.remarks : '', site]);
+    append(node, 'span', 'card-meta', textValue(subtitle));
+    return node;
+  }
+
+  function collection(parent, title, items, zone, wide, eager) {
+    var section = parent.querySelector('[data-shelf="' + zone + '"]');
+    if (!section && !items.length) return;
+    if (!section) {
+      section = append(parent, 'section', 'shelf');
+      section.setAttribute('data-shelf', zone);
+      append(append(section, 'div', 'section-head'), 'h2', '', title);
+      scrolling(row(section, 'cards rail'), zone, 'x');
+    }
+    section.hidden = !items.length;
+    var rail = section.lastChild;
+    var existing = new Map();
+    Array.prototype.forEach.call(rail.children, function (node) { existing.set(node.getAttribute('data-item'), node); });
+    items.forEach(function (item, index) {
+      var id = itemKey(item);
+      var node = existing.get(id);
+      var signature = JSON.stringify(item);
+      if (!node || node.cardSignature !== signature) {
+        if (node) node.remove();
+        node = card(rail, item, zone, wide, eager && index < 4);
+        node.cardSignature = signature;
+      }
+      if (rail.children[index] !== node) rail.insertBefore(node, rail.children[index] || null);
+      existing.delete(id);
+    });
+    existing.forEach(function (node) { node.remove(); });
+    return section;
+  }
+
+  function page(kind, item) {
+    return { kind: kind, item: item || null, origin: '', draft: '', query: '', version: -1,
+      ticket: 0, focus: null, scroll: Object.create(null) };
+  }
+
+  function resetResources() {
+    home = { status: 'idle', error: '', items: [], groups: [], feature: null, detail: null, featureStatus: 'idle' };
+    shelf = { status: 'idle', error: '', watch: [], following: [] };
+    playedKey = '';
+    returningFromPlayer = false;
+  }
+
+  function prepare(v) {
+    if (v.version === revision) return;
+    v.version = revision;
+    if (v.kind === 'more') return;
+    if (v.kind === 'search') cancelSuggestions(v);
+    v.ticket++;
+    v.status = 'idle';
+    v.error = '';
+    v.items = [];
+    v.discovery = null;
+    v.localLines = [];
+    v.line = null;
+    v.episodeKey = '';
+    v.episodeName = '';
+    v.folder = null;
+    v.ui = null;
+    v.lastPlayedLine = '';
+    v.playedEpisode = v.returnedLine = v.loginPrompt = v.review = v.supplement = v.folderTarget = null;
+    v.resumingItem = v.userSelected = v.seekLineFocus = false;
+    v.switchFrom = null;
+    v.pendingLogin = null;
+    v.playError = v.pendingLine = v.lineReturnKey = '';
+    v.expanded = false;
+    v.lineFilter = 'all';
+    v.visibleLines = 24;
+    v.group = v.wantRank ? rankGroup : null;
+    v.wantRank = false;
+    v.sub = null;
+    v.page = 0;
+    v.more = false;
+    v.fetchedAt = null;
+    v.unavailable = false;
+    v.data = null;
+    v.focus = null;
+    v.scroll = Object.create(null);
+  }
+
+  function routeIndex(detail) {
+    var routes = array(detail.routes);
+    var target = Number(detail.targetRoute);
+    if (routes[target] && array(routes[target].episodes).length) return target;
+    for (var i = 0; i < routes.length; i++) if (array(routes[i].episodes).length) return i;
+    return -1;
+  }
+
+  function episodeIndex(detail, route) {
+    var line = array(detail.routes)[route];
+    var index = Number(detail.targetEpisode);
+    return line && route === Number(detail.targetRoute) && line.episodes[index] ? index : 0;
+  }
+
+  function playTitle(detail, route, episode) {
+    if (route === Number(detail.targetRoute) && episode === Number(detail.targetEpisode) && detail.playLabel) {
+      return str(detail.playLabel);
+    }
+    var episodes = array(detail.routes[route].episodes);
+    return episodes.length > 1 && str(episodes[episode].name) ? '播放 ' + str(episodes[episode].name) : '播放';
+  }
+
+  function readHome() {
+    var resource = home;
+    resource.status = 'loading';
+    request('home', {}, function (data, error) {
+      if (resource !== home) return;
+      resource.status = error ? 'error' : 'ready';
+      resource.error = error;
+      if (!error) {
+        resource.items = unique(data.items);
+        resource.groups = array(data.groups);
+        resource.feature = resource.items.filter(function (item) { return webUrl(item.backdrop); })[0] ||
+          resource.items.filter(function (item) { return webUrl(item.poster); })[0] || resource.items[0];
+      }
+      if (view.kind === 'home' || view.kind === 'category') {
+        show(initialFocus && view.kind === 'home' ? 'feature-main' : '');
+      }
+    });
+  }
+
+  function readHero() {
+    var ticket = ++heroResume.ticket;
+    request('heroResume', {}, function (data, error) {
+      if (ticket !== heroResume.ticket) return;
+      var changed = !heroResume.settled;
+      heroResume.settled = true;
+      if (!error) {
+        var item = data && data.item;
+        heroResume.record = valid(item) && str(data.resumeKey) ? data : null;
+        var display = heroResume.record ? { identity: itemKey(item), workKey: str(item.workKey), title: nameOf(item),
+          episode: str(data.episodeLabel), next: data.next === true, percent: data.next !== true && Number.isFinite(data.progress) ?
+            Math.max(0, Math.min(100, Math.round(data.progress))) : null,
+          artwork: [item.backdrop, item.artworkHero, item.artworkFallback, item.poster] } : null;
+        var signature = JSON.stringify(display);
+        changed = changed || signature !== heroResume.signature;
+        heroResume.display = display;
+        heroResume.signature = signature;
+      }
+      if (changed && view.kind === 'home') show(initialFocus ? 'feature-main' : '');
+    });
+  }
+
+  function currentResume(identity) {
+    return heroResume.display && heroResume.display.identity === identity ? heroResume.record : null;
+  }
+
+  function openResumeDetail(record, key) {
+    openDetail(record.item, { key: key, label: key === str(record.episodeKey) ? str(record.episodeLabel) : '' });
+  }
+
+  function resumeFromHero(identity) {
+    var record = currentResume(identity);
+    if (!record || openingPlay || nativePending || changingSource) return;
+    requestPlay('resumeHero', record.item, { resumeKey: record.resumeKey }, function (data, error) {
+      if (!error && data.opened === true && !data.fallback) return;
+      if (view !== tabs.home || modal) return;
+      openResumeDetail(record, str(data && data.episodeKey) || str(record.episodeKey));
+      toast(error || '原线路暂时无法续播，请在详情选择同集线路');
+    });
+  }
+
+  function finishOpening(cancel) {
+    if (!openingPlay) return;
+    if (cancel) {
+      window.TV.cancelPresentation(openingPlay.id);
+      playedKey = '';
+    }
+    if (openingPlay.button) openingPlay.button.removeAttribute('aria-busy');
+    openingPlay = null;
+    playStatus.hidden = true;
+  }
+
+  function requestPlay(op, item, args, done) {
+    var trigger = document.activeElement;
+    var flight = openingPlay = { key: trigger.getAttribute('data-key'), button: trigger.closest('button') };
+    if (flight.button) ariaBusy(flight.button, true);
+    playedKey = itemKey(item);
+    clearTimeout(noticeTimer);
+    notice.hidden = true;
+    playStatus.hidden = false;
+    args.returnItem = { source: str(item.source) || sources.active, site: str(item.site), id: str(item.id),
+      title: nameOf(item), meta: textValue(item.meta), group: str(item.group) };
+    flight.id = request(op, args, function (data, error) {
+      if (openingPlay !== flight) return;
+      if (error || !(data.playing || data.opened)) finishOpening(true);
+      done(data, error);
+    });
+  }
+
+  function readFeature() {
+    var resource = home;
+    var item = resource.feature;
+    resource.featureStatus = 'loading';
+    request('detail', { site: str(item.site), id: str(item.id) }, function (data, error) {
+      if (resource !== home) return;
+      resource.featureStatus = error ? 'error' : 'ready';
+      if (!error) resource.detail = data;
+      if (view.kind === 'home') show();
+    });
+  }
+
+  function readShelf() {
+    var resource = shelf;
+    if (resource.busy) return;
+    resource.busy = true;
+    resource.dirty = false;
+    if (resource.status !== 'ready') resource.status = 'loading';
+    request('shelf', {}, function (data, error) {
+      if (resource !== shelf) return;
+      resource.busy = false;
+      var oldError = resource.error;
+      resource.status = error ? 'error' : 'ready';
+      resource.error = error;
+      var changed = oldError !== error;
+      if (!error) {
+        var seen = Object.create(null);
+        var watch = unique(data.watch, seen);
+        var following = unique(data.following, seen);
+        var signature = JSON.stringify([watch, following]);
+        if (signature !== resource.signature) {
+          changed = true;
+          resource.watch = watch;
+          resource.following = following;
+          resource.signature = signature;
+        }
+      }
+      var returned = returningFromPlayer;
+      returningFromPlayer = false;
+      if (changed || returned) reflectShelf(changed, returned);
+      if (returned) playedKey = '';
+      if (resource.dirty) scheduleShelf();
+    });
+  }
+
+  function tracked(item) {
+    if (!item) return null;
+    var key = itemKey(item);
+    var items = shelf.watch.concat(shelf.following);
+    for (var i = 0; i < items.length; i++) if (itemKey(items[i]) === key) return items[i];
+    return null;
+  }
+
+  function reflectShelf(changed, returned) {
+    var record = tracked(home.feature);
+    if (record && home.detail) {
+      home.detail.targetRoute = record.targetRoute;
+      home.detail.targetEpisode = record.targetEpisode;
+      home.detail.playLabel = record.playLabel;
+    }
+    if (view.kind === 'home' && (changed || returned)) show();
+    if (view.kind === 'detail' && view.data) {
+      record = tracked(view.item);
+      if (record) view.data.followed = !!record.followed;
+      if (returned && playedKey === itemKey(view.item)) readDetail(view);
+      else if (changed) updateDetailHead(view);
+    }
+  }
+
+  function scheduleShelf() {
+    shelf.dirty = true;
+    if (shelfTimer) return;
+    shelfTimer = setTimeout(function () {
+      shelfTimer = null;
+      if (sources.status === 'ready' && !shelf.busy && (view.kind === 'home' || view.kind === 'detail')) readShelf();
+    }, 180);
+  }
+
+  function readDetail(v) {
+    v.status = 'loading';
+    var ticket = ++v.ticket;
+    var version = revision;
+    request('detail', { origin: v.origin, site: str(v.item.site), id: str(v.item.id) }, function (data, error) {
+      if (version !== revision || v.ticket !== ticket) return;
+      v.status = error ? 'error' : 'ready';
+      v.error = error;
+      if (!error) {
+        v.data = data;
+        prepareLocalLines(v);
+      }
+      if (view === v) show();
+    });
+  }
+
+  function listPage(v, appendPage) {
+    if (v.status === 'loading' || (appendPage && (!v.more || !v.page))) return;
+    var ticket = ++v.ticket;
+    var version = revision;
+    var source = sources.active;
+    var number = appendPage ? v.page + 1 : 1;
+    var args;
+    if (v.kind === 'search') args = { query: v.query, page: number };
+    else if (v.kind === 'folder') args = { site: str(v.item.site), id: str(v.item.id), page: number };
+    else args = { group: v.group.id, sub: v.sub ? v.sub.id : '', page: number };
+    v.retrying = v.status === 'error';
+    if (v.kind === 'category' && v.retrying) args.refresh = true;
+    v.status = 'loading';
+    v.error = '';
+    if (!appendPage) {
+      v.items = [];
+      v.page = 0;
+      v.more = false;
+      v.fetchedAt = null;
+      v.stale = v.unavailable = false;
+    }
+    request(v.kind, args, function (data, error) {
+      if (version !== revision || ticket !== v.ticket || source !== sources.active || number !== v.page + 1) return;
+      if (v.kind === 'category' && (!v.group || v.group.id !== args.group || (v.sub ? v.sub.id : '') !== args.sub)) return;
+      if (v.kind === 'search' && v.query !== args.query) return;
+      if (!error && appendPage && v.items.length && data.unavailable === true) error = '当前片单暂时无法提供下一页';
+      v.status = error ? 'error' : 'ready';
+      v.error = error;
+      var preferred = '';
+      if (!error) {
+        var before = v.items.length;
+        var incoming = array(data.items);
+        v.items = unique(v.items.concat(incoming));
+        if (v.kind === 'search') v.items = catalogWorks(v.items);
+        v.page = number;
+        var added = v.items.length > before;
+        v.unavailable = data.unavailable === true;
+        v.more = !v.unavailable && !!data.more && (!appendPage || added);
+        v.fetchedAt = data.fetchedAt;
+        v.stale = data.stale === true;
+        if (view === v && (appendPage || v.retrying) && v.items.length &&
+          document.activeElement.getAttribute('data-key') === 'more') {
+          preferred = v.kind + ':' + itemKey(v.items[added ? before : v.items.length - 1]);
+        }
+        if (v.kind === 'folder' && !appendPage && !v.interacted && added) {
+          preferred = 'folder:' + itemKey(v.items[0]);
+        }
+      }
+      if (view === v) show(preferred);
+    });
+  }
+
+  function demand(v) {
+    if (v.kind === 'settings' && v.status === 'idle') readSettings(v);
+    if (v.kind === 'settings' && v.section === 'advanced' && !v.cacheStatus) readCache(v);
+    if (v.kind === 'cast' && v.status === 'idle') readCast(v);
+    if (sources.status !== 'ready') return;
+    if (v.kind === 'home' && (shelf.status === 'idle' || shelf.dirty)) readShelf();
+    if (!sources.active) return;
+    if ((v.kind === 'home' || v.kind === 'category') && home.status === 'idle') readHome();
+    if (v.kind === 'home' && heroResume.settled && !heroResume.record && home.feature && home.featureStatus === 'idle') readFeature();
+    if (v.kind === 'category' && home.status === 'ready' && v.status === 'idle') {
+      if (!v.group || v.group === rankGroup) {
+        var provided = home.groups.find(function (group) { return group.id === rankGroup.id; });
+        v.group = (v.group === rankGroup ? provided : home.groups[0]) || rankGroup;
+        v.sub = array(v.group.subs)[0] || null;
+      }
+      if (v.group !== rankGroup && !v.group.unavailable) listPage(v, false);
+    }
+    if (v.kind === 'search' && v.query && v.status === 'idle') {
+      listPage(v, false);
+    }
+    if (v.kind === 'folder' && v.origin === sources.active && v.status === 'idle') listPage(v, false);
+    if (v.kind === 'detail') {
+      if (v.status === 'idle') readDetail(v);
+      if (!v.discovery) startDiscovery(v);
+    }
+    if (v.kind === 'library' && v.status === 'idle') readLibrary(v);
+  }
+
+  function readSources() {
+    var token = ++sourceRead;
+    sources.status = 'loading';
+    request('sources', {}, function (data, error) {
+      if (token !== sourceRead) return;
+      if (error) {
+        sources.status = 'error';
+        sources.error = error;
+      } else {
+        applySources(data);
+      }
+      show();
+      if (modal && (modal.mode === 'list' || modal.mode === 'playback')) drawDrawer();
+    });
+  }
+
+  function applySources(data) {
+    var active = str(data.active);
+    if (sourceRefreshPending || active !== sources.active) {
+      stopDiscovery();
+      if (sources.active || sourceRefreshPending) {
+        revision++;
+        resetResources();
+      }
+      sourceRefreshPending = false;
+    }
+    if (detailRun && JSON.stringify(sources.enabled) !== JSON.stringify(array(data.enabledPlayback))) stopDiscovery();
+    sources = { active: active, list: array(data.sources), enabled: array(data.enabledPlayback).map(str), status: 'ready', error: '' };
+  }
+
+  function chooseSource(op, args, fromDrawer) {
+    if (changingSource || nativePending || savingPlayback) return;
+    changingSource = true;
+    ++sourceRead;
+    if (fromDrawer) {
+      modal.error = '';
+      drawDrawer('source-submit');
+    } else {
+      show();
+    }
+    request(op, args, function (data, error) {
+      changingSource = false;
+      if (error) {
+        if (modal && fromDrawer) {
+          modal.error = error;
+          drawDrawer();
+        } else {
+          toast(error);
+          show();
+        }
+        if (sources.status === 'loading') readSources();
+        return;
+      }
+      if (view.kind === 'category' && view.group && view.group.id === rankGroup.id && data.active !== sources.active) view.wantRank = true;
+      applySources(data);
+      var returnKey = modal && fromDrawer ? modal.returnKey : '';
+      if (modal && fromDrawer) closeDrawer();
+      if (!fromDrawer && view.kind === 'detail' && view.origin === sources.active) view.interacted = false;
+      show(returnKey);
+    });
+  }
+
+  function play(item, detail, route, episode) {
+    if (openingPlay || nativePending || changingSource) return;
+    if (detail && (!array(detail.routes)[route] || !array(detail.routes[route].episodes)[episode])) return;
+    var origin = view;
+    var version = revision;
+    requestPlay('play', item, { site: str(item.site), id: str(item.id), route: route, episode: episode, resume: !detail }, function (data, error) {
+      if (error) {
+        playedKey = '';
+        if (!detail && view === origin && version === revision && view.kind !== 'detail' && !modal) openDetail(item);
+        if (view === origin && version === revision && view.kind === 'detail') { view.playError = error; renderDiscovery(view); }
+        toast(error);
+      }
+    });
+  }
+
+  function setFollow(v, remove) {
+    var args = { origin: v.origin, site: str(v.item.site), id: str(v.item.id) };
+    var key = JSON.stringify([v.origin, args.site, args.id]);
+    if (followPending[key]) return;
+    followPending[key] = true;
+    request(remove ? 'unfollow' : 'follow', args, function (data, error) {
+      delete followPending[key];
+      if (error) {
+        if (view === v) toast(error);
+        return;
+      }
+      v.item.followed = !!data.followed;
+      if (v.data) v.data.followed = !!data.followed;
+      if (home.feature && home.detail && itemKey(home.feature) === key) home.detail.followed = !!data.followed;
+      scheduleShelf();
+      if (view === v || view.kind === 'home') show();
+      if (view === v) toast(data.followed ? '已加入追剧' : '已取消追剧');
+    });
+  }
+
+  function actionPlay(parent, key, label, action) {
+    var node = button(parent, key, '', 'pill primary', action);
+    node.setAttribute('data-role', 'playback');
+    append(node, 'span', 'play-mark').setAttribute('aria-hidden', 'true');
+    append(node, 'span', 'single-line', label);
+    return node;
+  }
+
+  function sourceAction(parent) {
+    var node = button(parent, 'choose-source', '片单设置', 'pill', openDrawer);
+    node.setAttribute('aria-haspopup', 'dialog');
+    return node;
+  }
+
+  function unavailableSource(parent) {
+    var error = sources.status === 'error';
+    var loading = sources.status === 'loading' || sources.status === 'idle';
+    var box = stateBlock(parent, loading ? '正在读取片源' : error ? '片源暂时无法读取' : '选择一个片源开始观影', error ? sources.error : '', loading);
+    if (loading) return;
+    var actions = row(box, 'actions');
+    if (error) button(actions, 'retry-sources', '重试', 'pill primary', function () { readSources(); show(); });
+    sourceAction(actions);
+  }
+
+  function renderResumeHero(slot, display) {
+    if (slot.signature === heroResume.signature) return;
+    slot.signature = heroResume.signature;
+    var identity = display.identity;
+    var ui = slot.resume;
+    if (!ui || ui.identity !== identity) {
+      slot.textContent = '';
+      ui = slot.resume = { identity: identity };
+      ui.hero = append(slot, 'section', 'hero');
+      var feature = append(ui.hero, 'div', 'feature');
+      ui.title = append(feature, 'h1');
+      ui.meta = append(feature, 'p', 'metadata');
+      ui.meter = append(feature, 'div', 'resume-progress');
+      ui.bar = append(append(ui.meter, 'span', 'resume-track'), 'b');
+      ui.percent = append(ui.meter, 'span');
+      var actions = row(feature, 'actions');
+      ui.play = actionPlay(actions, 'feature-main', '', function () { resumeFromHero(identity); }).lastChild;
+      button(actions, 'feature-detail', '影片详情', 'pill', function () {
+        var current = currentResume(identity);
+        if (current) openResumeDetail(current, str(current.episodeKey));
+      });
+    }
+    var artKey = JSON.stringify(display.artwork);
+    if (ui.artKey !== artKey) {
+      if (ui.art) ui.art.remove();
+      ui.art = backdrop(ui.hero, heroResume.record.item);
+      ui.hero.insertBefore(ui.art, ui.hero.firstChild);
+      ui.artKey = artKey;
+    }
+    text(ui.title, display.title);
+    text(ui.meta, info([display.next ? '接着看下一集' : '接着看', display.episode]));
+    ui.meter.hidden = display.percent === null;
+    if (!ui.meter.hidden) {
+      ui.bar.style.width = display.percent + '%';
+      text(ui.percent, '已看 ' + display.percent + '%');
+    }
+    text(ui.play, display.next ? '播放下一集' : '继续播放');
+  }
+
+  function renderHome() {
+    var heroSlot = screen.querySelector('.home-hero');
+    if (!heroSlot) {
+      heroSlot = append(screen, 'div', 'home-hero');
+      append(screen, 'div', 'shelves');
+    }
+    var shelves = screen.querySelector('.shelves');
+    if (heroResume.record) {
+      renderResumeHero(heroSlot, heroResume.display);
+      renderShelves(shelves);
+      return;
+    }
+    heroSlot.resume = null;
+    var item = home.feature;
+    var d = home.detail;
+    var signature = [home.status, home.error, sources.active, sources.status, item && itemKey(item),
+      home.featureStatus, d && d.playLabel, d && d.targetRoute, d && d.targetEpisode].join('|');
+    if (heroSlot.signature !== signature) {
+      heroSlot.signature = signature;
+      heroSlot.textContent = '';
+      if (sources.status !== 'ready' || !sources.active) {
+        unavailableSource(append(heroSlot, 'div', 'hero-empty'));
+      } else if (item) {
+        var hero = append(heroSlot, 'section', 'hero');
+        backdrop(hero, item, d);
+        var feature = append(hero, 'div', 'feature');
+        append(feature, 'h1', '', nameOf(item));
+        append(feature, 'p', 'metadata', info([d && d.meta || item.meta, d && d.remarks || item.remarks]));
+        append(feature, 'p', 'synopsis', textValue(d && d.description || item.description));
+        var actions = row(feature, 'actions');
+        var route = d ? routeIndex(d) : -1;
+        if (route >= 0 && sources.enabled.indexOf(sources.active) >= 0) {
+          var ep = episodeIndex(d, route);
+          actionPlay(actions, 'feature-main', playTitle(d, route, ep), function () {
+            openDetail(item);
+            playSelection(view);
+          });
+          button(actions, 'feature-detail', '影片详情', 'pill', function () { openDetail(item); });
+        } else {
+          button(actions, 'feature-main', '影片详情', 'pill primary', function () { openDetail(item); });
+        }
+      } else {
+        var empty = append(heroSlot, 'div', 'hero-empty');
+        if (home.status === 'loading') stateBlock(empty, '正在载入首页', '', true);
+        else {
+          var box = stateBlock(empty, home.error ? '首页暂时无法加载' : '片单暂无首页推荐', home.error);
+          var recovery = row(box, 'actions');
+          if (home.error) button(recovery, 'retry-home', '重试', 'pill primary', retryHome);
+          button(recovery, 'browse-category', '浏览分类', 'pill', function () { openTab('category'); });
+          sourceAction(recovery);
+        }
+      }
+    }
+    renderShelves(shelves);
+  }
+
+  function renderShelves(lists) {
+    var featured = heroResume.record ? heroResume.record.item : home.feature;
+    var featuredKey = featured && JSON.stringify([!!heroResume.record, itemKey(featured), str(featured.workKey), lastPlaybackKey(featured)]);
+    var missingSource = heroResume.record && (sources.status === 'error' || sources.status === 'ready' && !sources.active);
+    var catalogError = heroResume.record && (missingSource ? sources.error || '选择片单' : home.error);
+    if (lists.homeItems === home.items && lists.shelfSignature === shelf.signature && lists.shelfError === shelf.error &&
+      lists.featuredKey === featuredKey && lists.catalogError === catalogError) return;
+    lists.homeItems = home.items;
+    lists.shelfSignature = shelf.signature;
+    lists.shelfError = shelf.error;
+    lists.featuredKey = featuredKey;
+    lists.catalogError = catalogError;
+    var covered = Object.create(null);
+    unique(shelf.watch.concat(shelf.following, featured ? [featured] : []), covered);
+    var watch = heroResume.record ? shelf.watch.filter(function (item) { return !sameWork(item, featured); }) : shelf.watch;
+    var sections = [
+      collection(lists, '接着看', watch, 'watch', true, true),
+      collection(lists, '我的追剧', shelf.following, 'following', false, !watch.length),
+      collection(lists, '推荐', unique(home.items, covered), 'recommend', false, !watch.length && !shelf.following.length)
+    ].filter(Boolean);
+    sections.forEach(function (section, index) {
+      if (lists.children[index] !== section) lists.insertBefore(section, lists.children[index] || null);
+    });
+    Array.prototype.forEach.call(lists.querySelectorAll('.state'), function (node) { node.remove(); });
+    if (shelf.error) {
+      var retry = stateBlock(lists, '观看记录暂时无法加载', shelf.error);
+      button(row(retry, 'actions'), 'retry-shelf', '重试', 'pill', readShelf);
+    }
+    if (missingSource) unavailableSource(lists);
+    else if (catalogError) {
+      var recovery = row(stateBlock(lists, '推荐片单暂时无法加载', catalogError), 'actions');
+      button(recovery, 'retry-home', '重试', 'pill', retryHome);
+      sourceAction(recovery);
+    }
+  }
+
+  function retryHome() {
+    home.status = 'idle';
+    home.error = '';
+    show();
+  }
+
+  function chooseGroup(v, group, sub) {
+    if (group === v.group && sub === v.sub) return;
+    v.group = group;
+    v.sub = sub;
+    ++v.ticket;
+    v.items = [];
+    v.page = 0;
+    v.more = v.unavailable = v.stale = false;
+    v.fetchedAt = null;
+    v.error = '';
+    v.status = 'idle';
+    // A different filter starts its result grid at the beginning.
+    var panel = screen.querySelector('.catalog-results');
+    if (panel) panel.scrollTop = 0;
+    show();
+  }
+
+  function listContent(parent, v) {
+    var grid = parent.querySelector('.cards.grid');
+    if (!grid) grid = row(parent, 'cards grid');
+    var first = v.items.length && itemKey(v.items[0]);
+    if (grid.firstKey !== first || grid.children.length > v.items.length) {
+      grid.textContent = '';
+      grid.firstKey = first;
+    }
+    for (var i = grid.children.length; i < v.items.length; i++) card(grid, v.items[i], v.kind, false, i < (v.kind === 'category' ? 4 : 5));
+    var tail = parent.querySelector('.list-tail');
+    if (!tail) tail = append(parent, 'div', 'list-tail');
+    ariaBusy(grid, v.status === 'loading');
+    if (tail.ticket === v.ticket && tail.state === v.status) return;
+    tail.ticket = v.ticket;
+    tail.state = v.status;
+    tail.textContent = '';
+    if (v.error) {
+      var box = stateBlock(tail, v.items.length ? '下一页暂时无法加载' : '片单暂时无法加载', v.error);
+      button(row(box, 'actions'), 'more', '重试', 'pill primary', function () { listPage(v, v.page > 0); show('more'); });
+    } else if (v.status === 'loading') {
+      if (v.kind === 'category' && !v.retrying && v.items.length) busy(append(tail, 'p', 'quiet load-row', '正在载入下一页…'), true);
+      else if (v.items.length || v.retrying) {
+        var pending = button(row(tail, 'load-row'), 'more', v.items.length ? '正在载入下一页…' : '正在重新读取…', 'pill', function () {});
+        busy(pending, true).setAttribute('aria-disabled', 'true');
+      } else stateBlock(tail, v.kind === 'search' ? '正在搜索' : v.kind === 'folder' ? '正在读取文件夹' : '正在载入片单', '', true);
+    } else if (!v.items.length && v.status === 'ready') {
+      stateBlock(tail, v.kind === 'search' ? '没有找到「' + v.query + '」' : v.kind === 'folder' ? '此文件夹为空' : '这个分类暂时没有影片',
+        v.kind === 'search' ? '可以换个片名，或切换片单再搜。' : '');
+    } else if (v.more && v.kind !== 'category') button(row(tail, 'load-row'), 'more', '加载更多', 'pill', function () {
+      if (v.status !== 'loading') { listPage(v, true); show('more'); }
+    });
+  }
+
+  function prefetchCategory(v, panel, cardNode) {
+    if (modal || view !== v || !screen.contains(panel) || v.status !== 'ready' || !v.more) return;
+    var near = cardNode ? Array.prototype.indexOf.call(cardNode.parentNode.children, cardNode) >= v.items.length - 8 :
+      panel.clientHeight > 0 && panel.scrollTop > 0 && panel.scrollTop + panel.clientHeight * 1.7 >= panel.scrollHeight;
+    if (near) { listPage(v, true); listContent(panel, v); focusIndex = null; }
+  }
+
+  function fetchedLabel(v) {
+    if (!Number.isSafeInteger(v.fetchedAt) || v.fetchedAt <= 0) return '';
+    var date = new Date(v.fetchedAt);
+    if (!isFinite(date.getTime())) return '';
+    return '拉取时间 ' + date.toLocaleString('zh-CN', { hour12: false }) + (v.stale ? ' · 缓存' : '');
+  }
+
+  function renderCategory(v) {
+    var group = v.group;
+    var layout = screen.querySelector('.category-layout');
+    if (!layout || layout.group !== group || layout.sub !== v.sub || layout.groups !== home.groups) {
+      var railTop = layout ? layout.querySelector('.category-rail').scrollTop : 0;
+      screen.textContent = '';
+      layout = append(screen, 'div', 'category-layout');
+      layout.group = group;
+      layout.sub = v.sub;
+      layout.groups = home.groups;
+      var sidebar = scrolling(append(layout, 'aside', 'category-rail'), 'groups', 'y');
+      append(sidebar, 'p', 'eyebrow', '分类');
+      var groups = home.groups.some(function (g) { return g.id === rankGroup.id; }) ? home.groups : home.groups.concat(rankGroup);
+      groups.forEach(function (g) {
+        var b = button(sidebar, 'group:' + str(g.id), str(g.name), 'group single-line', function () {
+          chooseGroup(v, g, array(g.subs)[0] || null);
+        });
+        selectMark(b, group === g);
+      });
+      sidebar.scrollTop = railTop;
+      var body = append(layout, 'div', 'category-body');
+      var head = append(body, 'div', 'section-head');
+      append(head, 'h1', 'page-title', group ? str(group.name) : '分类');
+      layout.timestamp = append(head, 'span', 'quiet fetched');
+      var subs = array(group && group.subs);
+      if (subs.length) {
+        var filters = scrolling(row(body, 'rail sub-rail'), 'subcategories', 'x');
+        subs.forEach(function (sub) {
+          var b = button(filters, 'sub:' + str(sub.id), str(sub.name), 'chip', function () { chooseGroup(v, group, sub); });
+          selectMark(b, v.sub === sub);
+        });
+      }
+      var list = layout.list = scrolling(append(body, 'div', 'catalog-results'), 'list', 'y');
+      list.addEventListener('scroll', function () { prefetchCategory(v, list); }, { passive: true });
+      list.addEventListener('focusin', function (e) {
+        var cardNode = e.target.closest('.card');
+        if (cardNode) prefetchCategory(v, list, cardNode);
+      });
+    }
+    var panel = layout.list;
+    var isRank = group && group.id === rankGroup.id;
+    var unavailable = isRank && (v.unavailable || group.unavailable || group === rankGroup && home.status === 'ready');
+    var state = sources.status !== 'ready' || !sources.active ? 'source' :
+      unavailable ? 'rank' : !group || group === rankGroup ? 'groups' : 'items';
+    text(layout.timestamp, state === 'items' ? fetchedLabel(v) : '');
+    if (state !== 'items' || state !== panel.state) panel.textContent = '';
+    panel.state = state;
+    if (state === 'items') { listContent(panel, v); return; }
+    if (state === 'source') { unavailableSource(panel); return; }
+    if (state === 'rank') {
+      var box = stateBlock(panel, '当前片单没有提供可用的豆瓣榜单', '');
+      var actions = row(box, 'actions');
+      if (sources.active !== 'wex' && hasSource('wex')) button(actions, 'rank-wex', '前往王二小片单', 'pill primary', function () {
+        chooseSource('select', { id: 'wex' }, false);
+      });
+      button(actions, 'rank-settings', '片单设置', 'pill', openDrawer);
+    } else {
+      var missing = stateBlock(panel, home.error ? '分类暂时无法读取' : '正在读取分类', home.error, !home.error);
+      if (home.error) {
+        var links = row(missing, 'actions');
+        button(links, 'retry-home', '重试', 'pill', retryHome);
+        sourceAction(links);
+      }
+    }
+  }
+
+  function runSearch(v) {
+    var query = v.draft.trim();
+    if (v.composing || query === v.query && v.status === 'loading') return;
+    if (!query) {
+      var field = screen.querySelector('.field');
+      if (field) moveFocus(field);
+      return;
+    }
+    cancelSuggestions(v);
+    v.draft = v.query = query;
+    var input = screen.querySelector('[data-key="query"]');
+    if (input) input.value = query;
+    v.status = 'idle';
+    show('search-submit');
+  }
+
+  function cancelSuggestions(v) {
+    if (v.suggestRun) clearTimeout(v.suggestRun.timer);
+    v.suggestRun = null;
+    v.composing = false;
+    if (view === v) drawSuggestions(v, []);
+  }
+
+  function drawSuggestions(v, words) {
+    var rail = screen.querySelector('.suggestions');
+    if (!rail || view !== v) return;
+    var active = document.activeElement;
+    var focused = rail.contains(active) && active.textContent;
+    var visible = focusedSlice(words, 8, words.indexOf(focused) >= 0 && focused, Array.prototype.indexOf.call(rail.children, active));
+    var existing = new Map();
+    Array.prototype.forEach.call(rail.children, function (node) { existing.set(node.textContent, node); });
+    var ordered = visible.map(function (word) {
+      var node = existing.get(word);
+      if (node) existing.delete(word);
+      else node = button(rail, 'suggest:' + word, word, 'chip suggestion single-line', function () {
+        v.draft = word; runSearch(v);
+      });
+      return node;
+    });
+    existing.forEach(function (node) { node.remove(); });
+    orderButtons(rail, ordered, active);
+    rail.hidden = !visible.length;
+    focusIndex = null;
+    if (focused && !rail.contains(active)) focusKey('query');
+  }
+
+  function suggest(v) {
+    var query = v.draft.trim();
+    if (v.composing || (v.suggestRun && v.suggestRun.query === query)) return;
+    cancelSuggestions(v);
+    if (!query) return;
+    var run = v.suggestRun = { query: query, seq: ++suggestionSeq, version: revision, local: [], remote: [] };
+    function current() {
+      return view === v && v.suggestRun === run && v.draft.trim() === query && !v.composing && run.version === revision;
+    }
+    function read(localOnly) {
+      if (!current()) return;
+      request('suggest', { query: query, seq: run.seq, localOnly: localOnly }, function (data, error) {
+        if (!current() || error || data.seq !== run.seq) return;
+        run[localOnly ? 'local' : 'remote'] = array(data.items).filter(function (word) { return typeof word === 'string'; });
+        var words = new Set();
+        run.remote.concat(run.local).forEach(function (word) { if (word.trim()) words.add(word.trim()); });
+        drawSuggestions(v, Array.from(words));
+      });
+    }
+    read(true);
+    run.timer = setTimeout(function () { read(false); }, 220);
+  }
+
+  function makeSearch(v) {
+    var body = append(screen, 'div', 'page search-page');
+    append(body, 'h1', 'page-title', '搜索');
+    var form = row(body, 'search-form', 'form');
+    form.onsubmit = function (event) { event.preventDefault(); runSearch(v); };
+    var field = append(form, 'input', 'field');
+    field.type = 'text';
+    field.setAttribute('data-key', 'query');
+    field.setAttribute('aria-label', '输入片名');
+    field.setAttribute('enterkeyhint', 'search');
+    field.autocomplete = 'off';
+    field.placeholder = '输入片名';
+    field.value = v.draft;
+    field.oncompositionstart = function () { cancelSuggestions(v); v.composing = true; };
+    field.oncompositionend = function () { v.composing = false; v.draft = field.value; suggest(v); };
+    field.oninput = function (event) {
+      v.draft = field.value;
+      if (!event.isComposing && !v.composing) suggest(v);
+    };
+    button(form, 'search-submit', '搜索', 'pill primary', null).type = 'submit';
+    var rail = scrolling(row(body, 'suggestions rail'), 'suggestions', 'x');
+    rail.setAttribute('aria-label', '搜索联想');
+    rail.hidden = true;
+    append(body, 'div', 'search-results');
+    if (v.draft && v.draft !== v.query) suggest(v);
+  }
+
+  function catalogWorks(items) {
+    var seen = new Set();
+    return items.filter(function (item) {
+      var year = textValue(item.meta).match(/(?:19|20)\d{2}/);
+      var group = str(item.group);
+      var key = str(item.workKey) || (year && ['movie','drama','anime','variety'].indexOf(group) >= 0
+        ? JSON.stringify([nameOf(item).trim(), group, year[0], !!item.folder]) : itemKey(item));
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  function renderSearch(v) {
+    var results = screen.querySelector('.search-results');
+    if (!results) { makeSearch(v); results = screen.querySelector('.search-results'); }
+    if (sources.status !== 'ready' || !sources.active) {
+      results.textContent = '';
+      unavailableSource(results);
+    } else if (v.query) {
+      if (results.resultQuery !== v.query) {
+        results.textContent = '';
+        append(results, 'h2', 'section-head', '搜索结果');
+        results.resultQuery = v.query;
+      }
+      listContent(results, v);
+    }
+  }
+
+  function renderFolder(v) {
+    var body = append(screen, 'div', 'page');
+    var head = row(body, 'section-head folder-head');
+    append(head, 'h1', 'page-title single-line', nameOf(v.item));
+    button(head, 'folder-back', '返回', 'pill chip', back);
+    if (sources.status !== 'ready' || !sources.active) {
+      unavailableSource(body);
+    } else if (v.origin !== sources.active) {
+      stateBlock(body, '文件夹不在当前片源', '返回后可切回原片源。');
+    } else {
+      listContent(body, v);
+    }
+  }
+
+  function setMoreFeedback(v, message) {
+    v.feedback = message;
+    if (view !== v) return;
+    var feedback = screen.querySelector('.more-feedback');
+    if (feedback) feedback.textContent = message;
+  }
+
+  function openFeature(v, feature) {
+    if (feature.id === 'history' || feature.id === 'keep') {
+      var library = page('library');
+      library.section = feature.id;
+      push(library);
+    } else if (feature.id === 'files' || feature.id === 'cast' || feature.id === 'settings') push(page(feature.id));
+    else if (openNative('openFeature', { feature: feature.id }, function (error) {
+      setMoreFeedback(v, error ? '无法打开「' + feature.label + '」。' + error : '');
+    })) {
+      remember(v);
+      setMoreFeedback(v, '正在打开' + feature.label + '…');
+    }
+  }
+
+  function renderMore(v) {
+    var body = append(screen, 'div', 'page');
+    append(body, 'h1', 'page-title', '更多');
+    featureGroups.forEach(function (group) {
+      var section = append(body, 'section', 'more-section');
+      append(section, 'h2', '', group.label);
+      var cards = row(section, 'feature-grid');
+      group.items.forEach(function (feature) {
+        var tile = button(cards, 'feature:' + feature.id, '', 'feature-tile', function () { openFeature(v, feature); });
+        var icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        icon.setAttribute('viewBox', '0 0 24 24');
+        icon.setAttribute('aria-hidden', 'true');
+        var path = document.createElementNS(icon.namespaceURI, 'path');
+        path.setAttribute('d', feature.icon);
+        icon.appendChild(path);
+        tile.appendChild(icon);
+        append(tile, 'span', 'feature-label', feature.label);
+        if (feature.id === 'settings' && sources.status === 'ready' && sources.active) {
+          append(tile, 'span', 'feature-description single-line', '片单 · ' + sourceName(sources.active));
+        }
+      });
+    });
+    append(body, 'p', 'notice-inline more-feedback', v.feedback || '').setAttribute('role', 'status');
+  }
+
+  var settingsSections = { sources: '片单与播放源', accounts: '网盘账号', appearance: '外观与主题色', advanced: '版本、缓存与高级设置' };
+
+  function readSettings(v) {
+    v.status = 'ready';
+    v.section = v.section || 'sources';
+    v.colorRole = v.colorRole || 'navigation';
+    if (themeSaving) return;
+    var ticket = ++v.ticket, write = themeWrite;
+    request('themeGet', {}, function (data, error) {
+      if (ticket !== v.ticket || write !== themeWrite || themeSaving) return;
+      v.themeError = error;
+      if (!error) { theme.apply(data); savedTheme = theme.current; }
+      if (view === v && v.section === 'appearance') show();
+    });
+  }
+
+  function syncRelease(check) {
+    clearTimeout(updateTimer);
+    var ticket = ++updateRead;
+    request(check ? 'updateCheck' : 'updateStatus', check ? { force: false } : {}, function (data, error) {
+      if (ticket !== updateRead) {
+        if (check) syncRelease(false);
+        return;
+      }
+      if (error) return;
+      release = data;
+      var wasFocused = document.activeElement === updateBadge;
+      visibleWhen(updateBadge, release.available === true);
+      var drawerBadge = overlay.querySelector('[data-key="drawer-update"]');
+      if (drawerBadge) {
+        var drawerFocused = document.activeElement === drawerBadge;
+        visibleWhen(drawerBadge, release.available === true);
+        if (drawerFocused && drawerBadge.hidden) moveFocus(focusMap().nodes[0]);
+      }
+      if (!modal && wasFocused && updateBadge.hidden) restoreFocus(view);
+      var version = screen.querySelector('.installed-version');
+      if (version) text(version, installedLabel());
+      if (release.state === 'checking' && !document.hidden) updateTimer = setTimeout(function () { syncRelease(false); }, 800);
+    });
+  }
+
+  function installedLabel() { return release.installedVersion ? '当前版本 ' + release.installedVersion : '正在读取当前版本…'; }
+  function openRelease(force) {
+    var origin = { view: view, modal: modal, key: document.activeElement.getAttribute('data-key') };
+    if (openNative('openFeature', { feature: 'updates', force: force }, function (error) {
+      if (error) { releaseReturn = null; toast(error); }
+    })) releaseReturn = origin;
+  }
+  window.GuanyingReleaseClosed = function () {
+    var origin = releaseReturn;
+    releaseReturn = null;
+    if (origin && origin.view === view && origin.modal === modal) moveFocus(focusKeyNode(origin.key), true);
+    syncRelease(false);
+  };
+  updateBadge.onclick = function () { openRelease(false); };
+
+  function drawerUpdate(head) {
+    var node = button(head, 'drawer-update', '有新版本', 'chip drawer-update', updateBadge.onclick);
+    node.setAttribute('aria-haspopup', 'dialog');
+    node.hidden = release.available !== true;
+  }
+
+  function saveTheme(v, changes) {
+    var next = Object.assign({}, theme.current, changes);
+    if (JSON.stringify(next) === JSON.stringify(theme.current)) return;
+    themeWrite++;
+    theme.apply(next);
+    v.themeError = '';
+    show();
+    if (!themeSaving) persistTheme();
+  }
+
+  function persistTheme() {
+    var write = themeWrite;
+    themeSaving = true;
+    request('themeSet', theme.current, function (data, error) {
+      themeSaving = false;
+      if (!error) savedTheme = data;
+      if (write !== themeWrite) { persistTheme(); return; }
+      theme.apply(savedTheme);
+      if (view.kind === 'settings' && view.section === 'appearance') { view.themeError = error; show(); }
+      else if (error) toast(error);
+    });
+  }
+
+  function cacheSize(data) {
+    return data && Number.isSafeInteger(data.bytes) && data.bytes >= 0 ? data.bytes : null;
+  }
+
+  function readCache(v) {
+    var ticket = v.cacheTicket = (v.cacheTicket || 0) + 1;
+    v.cacheStatus = 'loading';
+    v.cacheError = '';
+    request('cacheInfo', {}, function (data, error) {
+      if (ticket !== v.cacheTicket) return;
+      v.cacheBytes = error ? null : cacheSize(data);
+      v.cacheStatus = v.cacheBytes === null ? 'error' : 'ready';
+      v.cacheError = v.cacheBytes === null ? error || '暂时无法读取缓存大小' : '';
+      if (view === v && v.section === 'advanced') show();
+    });
+  }
+
+  function clearCache(v) {
+    if (v.clearing || !v.confirmCache) return;
+    v.confirmCache = false;
+    v.clearing = true;
+    ++v.cacheTicket;
+    v.cacheAck = '';
+    show('cache-clear');
+    request('cacheClear', {}, function (data, error) {
+      v.clearing = false;
+      var remaining = error ? null : cacheSize(data);
+      v.cacheAck = error || (remaining > 0 ? '清理后仍占用 ' + formatBytes(remaining) : remaining === 0 ? '缓存已清空' : '清理已完成');
+      v.cacheFailed = !!error;
+      if (remaining !== null) { v.cacheBytes = remaining; v.cacheStatus = 'ready'; v.cacheError = ''; }
+      else readCache(v);
+      if (view === v && v.section === 'advanced') show();
+      else toast(v.cacheAck);
+    });
+  }
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    var n = bytes, units = ['B','KB','MB','GB','TB'], i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return Number(n.toFixed(1)) + ' ' + units[i];
+  }
+
+  function palette(parent, key, selected, inherit, change) {
+    var options = scrolling(row(parent, 'settings-options rail'), key, 'x');
+    if (inherit) selectMark(button(options, key + ':auto', '跟随全局', 'chip', function () { change(''); }), !selected);
+    Object.keys(theme.colors).forEach(function (id) {
+      var color = theme.colors[id];
+      var option = button(options, key + ':' + id, '', 'chip swatch-option', function () { change(id); });
+      append(option, 'i', 'swatch').style.backgroundColor = color[theme.current.mode === 'light' ? 2 : 1];
+      append(option, 'span', '', color[0]);
+      selectMark(option, id === selected);
+    });
+  }
+
+  function appearance(v, parent) {
+    var current = theme.current;
+    append(parent, 'h2', 'settings-label', '显示模式');
+    var modes = row(parent, 'settings-options');
+    [['dark','深墨'],['light','暖纸']].forEach(function (pair) {
+      selectMark(button(modes, 'theme:' + pair[0], pair[1], 'chip', function () { saveTheme(v, { mode: pair[0] }); }), current.mode === pair[0]);
+    });
+    append(parent, 'h2', 'settings-label', '全局主题色');
+    palette(parent, 'accent', current.accent, false, function (id) { saveTheme(v, { accent: id }); });
+    append(parent, 'h2', 'settings-label', '按钮独立配色');
+    var roles = scrolling(row(parent, 'settings-options rail'), 'theme-roles', 'x');
+    Object.keys(theme.roles).forEach(function (role) {
+      selectMark(button(roles, 'role:' + role, theme.roles[role], 'chip', function () {
+        v.colorRole = role; show('role:' + role);
+      }), v.colorRole === role);
+    });
+    var role = v.colorRole;
+    var selected = current.overrides[role];
+    append(parent, 'p', 'quiet settings-note', theme.roles[role] + '按钮 · ' +
+      (selected ? theme.colors[selected][0] : '跟随全局（' + theme.colors[current.accent][0] + '）'));
+    palette(parent, 'role-color', selected, true, function (id) {
+      var overrides = Object.assign({}, current.overrides);
+      if (id) overrides[role] = id;
+      else delete overrides[role];
+      saveTheme(v, { overrides: overrides });
+    });
+    if (Object.keys(current.overrides).length) button(row(parent, 'actions'), 'reset-roles', '所有按钮跟随全局', 'chip', function () {
+      saveTheme(v, { overrides: {} });
+    });
+    if (v.themeError) append(parent, 'p', 'notice-inline', v.themeError).setAttribute('role', 'alert');
+  }
+
+  function renderSettings(v) {
+    var section = v.section;
+    var layout = append(screen, 'div', 'category-layout settings-layout');
+    var rail = scrolling(append(layout, 'aside', 'category-rail'), 'settings-rail', 'y');
+    append(rail, 'h1', 'settings-title', '设置中心');
+    Object.keys(settingsSections).forEach(function (key) {
+      selectMark(button(rail, 'settings:' + key, settingsSections[key], 'group', function () {
+        if (v.section === key) return;
+        v.section = key; v.confirmCache = false; pane.scrollTop = 0; show('settings:' + key);
+        window.TVProUI.reveal(screen.querySelector('.settings-content'));
+      }), key === section);
+    });
+    var pane = scrolling(append(layout, 'section', 'settings-content'), 'settings-content', 'y');
+    append(pane, 'h2', 'page-title', settingsSections[section]);
+    var actions;
+    if (section === 'sources') {
+      append(pane, 'p', 'quiet settings-note', sources.status === 'ready' ?
+        info([sources.active && '当前片单 · ' + sourceName(sources.active), '已启用 ' + sources.enabled.length + ' 个播放源']) :
+        sources.error || '正在读取来源…');
+      actions = row(pane, 'actions');
+      button(actions, 'settings-catalog', '选择或添加片单', 'pill primary', openDrawer).setAttribute('aria-haspopup', 'dialog');
+      button(actions, 'settings-playback', '管理播放源', 'pill', function () { openDrawer('playback'); }).setAttribute('aria-haspopup', 'dialog');
+    } else if (section === 'accounts') {
+      append(pane, 'p', 'quiet settings-note', '在王二小网盘配置中管理账号和授权。');
+      button(row(pane, 'actions'), 'settings-wex', '打开网盘账号', 'pill primary', function () { openNative('wexSetup', {}); });
+    } else if (section === 'appearance') appearance(v, pane);
+    else {
+      append(pane, 'h2', 'settings-label', 'TVPro 版本');
+      append(pane, 'p', 'quiet settings-note installed-version', installedLabel());
+      button(row(pane, 'actions'), 'check-update', '检查更新', 'pill', function () { openRelease(true); }).setAttribute('aria-haspopup', 'dialog');
+      append(pane, 'h2', 'settings-label', '片单缓存');
+      busy(append(pane, 'p', 'quiet settings-note', v.cacheError || (v.cacheBytes == null ? '正在读取缓存大小…' : '已占用 ' + formatBytes(v.cacheBytes))), v.cacheStatus === 'loading');
+      actions = row(pane, 'actions');
+      button(actions, 'cache-clear', v.clearing ? '正在清理…' : '清理缓存', 'chip', function () {
+        if (!v.clearing) { v.confirmCache = true; show('cache-cancel'); window.TVProUI.reveal(screen.querySelector('.settings-content .state')); }
+      }).setAttribute('aria-disabled', String(!!v.clearing));
+      if (v.cacheError) button(actions, 'cache-retry', '重新读取', 'chip', function () { readCache(v); show(); });
+      if (v.confirmCache) {
+        var confirm = stateBlock(pane, '清理片单缓存？', '播放历史、收藏、追剧和网盘账号会保留。');
+        actions = row(confirm, 'actions');
+        button(actions, 'cache-cancel', '取消', 'chip', function () { v.confirmCache = false; show('cache-clear'); });
+        button(actions, 'cache-confirm', '确认清理', 'chip', function () { clearCache(v); });
+      }
+      if (v.cacheAck) append(pane, 'p', v.cacheFailed ? 'notice-inline' : 'quiet settings-note', v.cacheAck).setAttribute('role', 'status');
+      append(pane, 'h2', 'settings-label', '高级设置');
+      button(row(pane, 'actions'), 'settings-native', '打开原生设置', 'pill', function () { openNative('openFeature', { feature: 'settings' }); });
+    }
+  }
+
+  var libraryTitles = { history: '播放历史', keep: '我的收藏', following: '我的追剧' };
+
+  function readLibrary(v) {
+    var section = v.section;
+    var ticket = ++v.ticket;
+    v.status = 'loading';
+    var op = section === 'history' ? 'featureHistory' : section === 'keep' ? 'featureKeep' : 'shelf';
+    request(op, {}, function (data, error) {
+      if (ticket !== v.ticket || v.section !== section) return;
+      v.status = error ? 'error' : 'ready';
+      v.error = error;
+      if (!error) {
+        v.items = section === 'following' ? unique(array(data.watch).concat(array(data.following)).filter(function (item) { return item.followed; })) : array(data.items).filter(valid);
+      }
+      if (view === v) show();
+    });
+  }
+
+  function renderLibrary(v) {
+    var body = append(screen, 'section', 'page');
+    var head = row(body, 'section-head');
+    append(head, 'h1', 'page-title', libraryTitles[v.section]);
+    button(head, 'library-back', '返回', 'pill', back);
+    var tabs = row(body, 'library-tabs');
+    Object.keys(libraryTitles).forEach(function (key) {
+      var node = button(tabs, 'library:' + key, libraryTitles[key], 'chip', function () {
+        if (v.section === key) return;
+        v.section = key; v.status = 'idle'; v.items = []; v.error = '';
+        screen.scrollTop = 0;
+        show('library:' + key);
+      });
+      selectMark(node, v.section === key);
+    });
+    if (v.section !== 'following') {
+      button(tabs, 'library-manage', v.section === 'history' ? '管理历史' : '管理收藏', 'chip', function () {
+        openNative('openFeature', { feature: v.section }, function (error) { if (error) toast(error); });
+      });
+    }
+    if (v.items.length) {
+      var grid = row(body, 'cards grid');
+      v.items.forEach(function (item, i) { card(grid, item, v.section, false, i < 5); });
+    }
+    if (v.error) {
+      var state = stateBlock(body, '暂时无法读取', v.error);
+      button(row(state, 'actions'), 'library-retry', '重试', 'pill', function () { v.status = 'idle'; show(); });
+    } else if (v.status === 'loading' && !v.items.length) stateBlock(body, '正在读取…', '', true);
+    else if (!v.items.length) stateBlock(body, '这里还没有' + libraryTitles[v.section], '');
+  }
+
+  function readCast(v) {
+    var ticket = ++v.ticket;
+    v.status = 'loading';
+    request('featureCast', {}, function (data, error) {
+      if (ticket !== v.ticket) return;
+      v.status = error ? 'error' : 'ready';
+      v.error = error;
+      v.device = str(data && data.device);
+      if (view === v) show();
+    });
+  }
+
+  function renderTool(v) {
+    var cast = v.kind === 'cast';
+    var body = append(screen, 'section', 'page tool-page');
+    append(body, 'h1', 'page-title', cast ? '接收投屏' : '本地文件');
+    var box = stateBlock(body, cast ? v.device || (v.error ? '接收器暂时不可用' : '正在启动接收器…') : '浏览电视上的媒体',
+      cast ? v.error || '手机或电脑与电视连接同一局域网，从 DLNA 投屏设备列表选择这台电视。' :
+        '可以打开本机或已连接存储设备上的视频。首次访问时，Android 会提示授予文件访问权限。', cast && v.status === 'loading');
+    if (cast) box.insertBefore(topbar.querySelector('.brand').cloneNode(true), box.firstChild);
+    var actions = row(box, 'actions');
+    if (!cast) button(actions, 'open-files', '打开文件浏览器', 'pill primary', function () { openNative('openFeature', { feature: 'files' }); });
+    else if (v.error) button(actions, 'retry-cast', '重试接收器', 'pill', function () { v.status = 'idle'; show(); });
+    button(actions, 'tool-back', '返回', 'pill', back);
+  }
+
+  function stopDiscovery() {
+    var run = detailRun;
+    if (!run) return;
+    detailRun = null;
+    clearTimeout(run.timer);
+    if (run.v.discovery === run) run.v.discovery = null;
+    if (run.id) request('detailStop', { searchId: run.id }, function () {});
+  }
+
+  function startDiscovery(v) {
+    stopDiscovery();
+    v.pendingLine = '';
+    var run = detailRun = v.discovery = { v: v, id: '', cursor: 0, total: 0, completed: 0, failed: 0,
+      lines: new Map(), done: false, polling: false, error: '' };
+    var item = v.item;
+    request('detailStart', { origin: v.origin, site: str(item.site), id: str(item.id), title: nameOf(item),
+      meta: textValue(item.meta), group: str(item.group), remarks: textValue(item.remarks) }, function (data, error) {
+      var id = str(data && data.searchId);
+      if (detailRun !== run) {
+        if (id) request('detailStop', { searchId: id }, function () {});
+        return;
+      }
+      if (error || !id) {
+        run.error = error || '未收到线路查询编号';
+        renderDiscovery(v);
+        return;
+      }
+      run.id = id;
+      run.total = Number(data.total) || 0;
+      pollDiscovery(run);
+    });
+  }
+
+  function pollDiscovery(run) {
+    if (detailRun !== run || !run.id) return;
+    clearTimeout(run.timer);
+    if (run.polling) { run.again = true; return; }
+    run.polling = true;
+    run.error = '';
+    request('detailPoll', { searchId: run.id, after: run.cursor }, function (data, error) {
+      if (detailRun !== run) return;
+      run.polling = false;
+      var again = run.again;
+      run.again = false;
+      if (error) run.error = error;
+      else {
+        run.cursor = Math.max(run.cursor, Number(data.cursor) || 0);
+        run.total = Number(data.total) || 0;
+        run.completed = Number(data.completed) || 0;
+        run.failed = Number(data.failed) || 0;
+        run.done = !!data.done && !again;
+        array(data.lines).forEach(function (line) {
+          if (line && str(line.id)) run.lines.set(str(line.id), line);
+        });
+      }
+      if (view === run.v) {
+        var ui = run.v.ui;
+        if (ui && ui.lineSummary && !error && !run.done && !array(data.lines).length) updateLineProgress(run.v, ui.lineSummary);
+        else renderDiscovery(run.v);
+      }
+      if (again || (!error && !run.done)) run.timer = setTimeout(function () { pollDiscovery(run); }, again ? 0 : 550);
+    });
+  }
+
+  function resumeDiscovery(run) {
+    if (detailRun !== run) return;
+    run.done = false;
+    pollDiscovery(run);
+  }
+
+  function prepareLocalLines(v) {
+    var d = v.data;
+    v.localLines = array(d.routes).map(function (route, r) {
+      return { id: 'local:' + r, localIndex: r, source: v.origin, sourceName: d.sourceName,
+        site: v.item.site, siteName: d.siteName, vodId: v.item.id, flag: route.flag, name: str(route.name) || str(route.flag),
+        claimedResolution: route.claimedResolution, claimedFormat: route.claimedFormat, siteHint: route.siteHint,
+        quality: route.quality, verifiedQuality: route.verifiedQuality,
+        status: 'ready', episodes: array(route.episodes).map(function (ep, i) {
+          return { key: str(ep.key) || 'local:' + i, name: str(ep.name), index: i,
+            claimedResolution: ep.claimedResolution, claimedFormat: ep.claimedFormat };
+        }) };
+    }).filter(function (line) { return line.episodes.length; });
+  }
+
+  function ready(line) { return !!line && line.status === 'ready' && array(line.episodes).length > 0; }
+
+  function sameLocalLine(v, local, remote) {
+    return !!local && local.localIndex != null && remote.source === v.origin && remote.site === v.item.site &&
+      str(remote.vodId) === str(v.item.id) && str(remote.flag) === str(local.flag);
+  }
+
+  function findEpisode(line, key, name) {
+    if (!ready(line)) return null;
+    var eps = line.episodes;
+    if (key && (line.localIndex != null || key.indexOf('local:') !== 0)) {
+      for (var i = 0; i < eps.length; i++) if (str(eps[i].key) === key) return eps[i];
+    }
+    if (!name) return null;
+    var named = null;
+    for (var j = 0; j < eps.length; j++) {
+      if (eps[j].name !== name) continue;
+      if (named) return null;
+      named = eps[j];
+    }
+    return named;
+  }
+
+  function preferredEpisode(v, line) {
+    if (v.resumeTarget) return targetEpisode(v, line);
+    if (v.data) {
+      var index = routeIndex(v.data);
+      var local = v.localLines.find(function (l) { return l.localIndex === index; });
+      if (local && (line.id === local.id || sameLocalLine(v, local, line))) {
+        var ep = local.episodes[episodeIndex(v.data, index)];
+        if (ep) return aligned(line, ep.key, ep.name) || line.episodes[0];
+      }
+    }
+    return line.episodes[0];
+  }
+
+  function selectEpisode(v, line, ep) {
+    v.line = line;
+    v.episodeKey = ep ? str(ep.key) : '';
+    v.episodeName = ep ? str(ep.name) : '';
+    v.range = null;
+  }
+
+  function aligned(target, key, name) {
+    // Local indices only belong to one published playlist. Resolved lines share native episode keys.
+    return findEpisode(target, key.indexOf('local:') !== 0 ? key : '', name);
+  }
+
+  function chooseLine(v, line) {
+    var ep = v.resumeTarget ? targetEpisode(v, line) :
+      v.line ? aligned(line, v.episodeKey, v.episodeName) : preferredEpisode(v, line);
+    v.resumingItem = false;
+    v.userSelected = true;
+    selectEpisode(v, line, ep);
+    if (!ep) toast('这条线路未找到对应剧集，请选择要看的那一集');
+    else if (v.switchFrom) toast('已选 ' + (line.name || line.siteName) + '，按播放继续本集');
+    renderDiscovery(v);
+  }
+
+  function qualityMarks(value) {
+    var tags = [];
+    if (/(?:^|[^a-z0-9])(?:4k|2160p)(?![a-z0-9])/i.test(value)) tags.push('4K');
+    if (/原[画畫]/.test(value)) tags.push('原画');
+    if (/蓝光|藍光|blu-?ray|(?:^|[^a-z])bd(?:rip|remux)?(?![a-z])/i.test(value)) tags.push('蓝光');
+    return tags;
+  }
+
+  function targetEpisode(v, line) {
+    var target = v.resumeTarget;
+    return findEpisode(line, target.key, v.switchFrom && !target.exact ? target.label : '');
+  }
+
+  function matchedEpisode(v, line) {
+    if (v.resumeTarget) return targetEpisode(v, line);
+    var key = v.episodeKey || str((v.data || {}).lastEpisodeKey || v.item.lastEpisodeKey);
+    return line === v.line ? findEpisode(line, key, v.episodeName) : aligned(line, key, v.episodeName);
+  }
+
+  function lineEvidence(line, ep) {
+    var cached = lineQualities.get(line);
+    if (cached && cached.episode === ep) return cached;
+    var site = str(line.siteName).toLowerCase(), source = str(line.sourceName).toLowerCase();
+    var ownName = [line.name, line.flag].map(function (s) { return str(s).toLowerCase(); })
+      .filter(function (s) { return s && s !== site && s !== source; });
+    var claim = info([line.claimedResolution, line.claimedFormat, line.quality]) ||
+      (!line.siteHint ? qualityMarks(ownName.join(' ')).join(' · ') : '');
+    var episodeClaim = ep ? info([ep.claimedResolution, ep.claimedFormat]) : '';
+    var own = qualityMarks(episodeClaim ? info([ep.claimedResolution || line.claimedResolution, ep.claimedFormat || line.claimedFormat]) : claim);
+    var hint = textValue(line.siteHint) || qualityMarks(str(line.siteName)).join(' · ');
+    var measured = str(line.verifiedQuality);
+    var pixels = measured.match(/(\d{3,5})\s*p\b/i);
+    var evidence = { episode: ep, measured: measured, pixels: pixels ? Number(pixels[1]) : /4k/i.test(measured) ? 2160 : 0,
+      claim: claim, episodeClaim: episodeClaim,
+      quality: own.indexOf('4K') >= 0 ? 3 : own.indexOf('原画') >= 0 ? 2 : own.indexOf('蓝光') >= 0 ? 1 : 0, hint: hint };
+    lineQualities.set(line, evidence);
+    return evidence;
+  }
+
+  function linesFor(v) {
+    var remote = v.discovery ? Array.from(v.discovery.lines.values()) : [];
+    var original = [];
+    if (v.origin === sources.active && sources.enabled.indexOf(v.origin) >= 0) {
+      v.localLines.forEach(function (local) {
+        original.push(remote.find(function (line) { return ready(line) && sameLocalLine(v, local, line); }) || local);
+      });
+    }
+    var all = Array.from(new Set(original.concat(remote)));
+    var key = v.resumeTarget ? v.resumeTarget.key : v.episodeKey || str((v.data || {}).lastEpisodeKey || v.item.lastEpisodeKey);
+    var name = v.resumeTarget ? '' : v.episodeName;
+    return all.map(function (line, index) {
+      var ep = matchedEpisode(v, line);
+      var evidence = lineEvidence(line, ep);
+      var matched = (!key && !name) || !!ep;
+      var priority = ready(line) ? (matched ? 0 : 1) : line.status === 'login' || line.status === 'folder' ? 2 : line.action === 'activate' ? 3 : 4;
+      return { line: line, priority: priority, evidence: evidence, index: index };
+    }).sort(function (a, b) {
+      return a.priority - b.priority || b.evidence.pixels - a.evidence.pixels || b.evidence.quality - a.evidence.quality ||
+        Number(!!b.evidence.hint) - Number(!!a.evidence.hint) || a.index - b.index;
+    }).map(function (entry) { return entry.line; });
+  }
+
+  function reconcileSelection(v, lines) {
+    var current = v.line;
+    if (v.resumeTarget) {
+      var kept = current && lines.find(function (l) { return ready(l) && (l.id === current.id || sameLocalLine(v, current, l)); });
+      var matching = kept && (v.userSelected || targetEpisode(v, kept)) ? kept :
+        lines.find(function (l) { return targetEpisode(v, l); });
+      var offered = matching || kept || lines.find(ready);
+      var target = targetEpisode(v, offered);
+      if (offered !== current || v.episodeKey !== str(target && target.key)) selectEpisode(v, offered, target);
+      return;
+    }
+    if (v.folderTarget) {
+      var file = lines.find(function (l) { return ready(l) && str(l.vodId) === v.folderTarget.id &&
+        l.site === v.folderTarget.site && l.source === v.folderTarget.source; });
+      if (file) { v.folderTarget = null; v.userSelected = true; selectEpisode(v, file, file.episodes[0]); return; }
+    }
+    if (current) {
+      var updated = lines.find(function (l) { return ready(l) && (l.id === current.id || sameLocalLine(v, current, l)); });
+      if (updated) {
+        if (current !== updated) {
+          var ep = current.id === updated.id ? findEpisode(updated, v.episodeKey, v.episodeName) :
+            aligned(updated, v.episodeKey, v.episodeName);
+          selectEpisode(v, updated, ep);
+          if (v.lastPlayedLine === current.id && v.playedEpisode) {
+            var played = aligned(updated, v.playedEpisode.key, v.playedEpisode.name);
+            v.lastPlayedLine = updated.id;
+            if (played) v.playedEpisode = { key: str(played.key), name: str(played.name) };
+          }
+        }
+        if (v.userSelected && !v.resumingItem) return;
+      } else v.line = null;
+    }
+    var first = lines.find(ready);
+    var record = v.data && v.data.lastEpisodeKey ? v.data : v.item;
+    if (record.lastEpisodeKey && (!v.userSelected || v.resumingItem)) {
+      var recent = lines.find(function (l) { return ready(l) && l.localIndex == null && l.source === record.lastSource &&
+        l.site === record.lastSite && str(l.vodId) === str(record.lastId) && l.flag === record.lastFlag; });
+      var restored = findEpisode(recent, str(record.lastEpisodeKey), '');
+      if (restored && (!v.returnedLine || v.returnedLine.source === recent.source && v.returnedLine.site === recent.site &&
+        str(v.returnedLine.vodId) === str(recent.vodId))) {
+        if (v.line !== recent || v.episodeKey !== str(restored.key)) selectEpisode(v, recent, restored);
+        if (v.resumingItem) {
+          v.lastPlayedLine = recent.id;
+          v.playedEpisode = { key: str(restored.key), name: str(restored.name) };
+          v.resumingItem = false;
+          v.returnedLine = null;
+        }
+        return;
+      }
+      if (record.state === 'partial' || v.resumingItem) {
+        var alternate = lines.find(function (l) { return findEpisode(l, str(record.lastEpisodeKey), ''); });
+        var resumed = findEpisode(alternate, str(record.lastEpisodeKey), '');
+        if (v.line !== (alternate || first) || v.episodeKey !== str(resumed && resumed.key)) selectEpisode(v, alternate || first, resumed);
+        return;
+      }
+    }
+    if (!first || (v.line && v.userSelected)) return;
+    if (v.data && record.lastEpisodeKey && sources.enabled.indexOf(v.origin) >= 0 && !v.episodeKey) {
+      var target = routeIndex(v.data);
+      var local = v.localLines.find(function (l) { return l.localIndex === target; });
+      if (local) first = lines.find(function (l) { return ready(l) && (l.id === local.id || sameLocalLine(v, local, l)); }) || first;
+    }
+    if (v.line !== first) {
+      var same = v.episodeKey && aligned(first, v.episodeKey, v.episodeName);
+      selectEpisode(v, first, same || preferredEpisode(v, first));
+    }
+  }
+
+  function playSelection(v, resume) {
+    var line = v.line;
+    var ep = findEpisode(line, v.episodeKey, v.episodeName);
+    if (!ep || openingPlay || nativePending || changingSource) return;
+    v.resumeTarget = null;
+    v.switchFrom = null;
+    v.seekLineFocus = false;
+    v.resumingItem = false;
+    v.userSelected = true;
+    v.lastPlayedLine = line.id;
+    v.playedEpisode = { key: str(ep.key), name: str(ep.name) };
+    if (line.localIndex != null) {
+      play(v.item, v.data, line.localIndex, ep.index);
+      return;
+    }
+    invokeLine(v, line.id, str(ep.key), resume !== false, true);
+  }
+
+  function invokeLine(v, lineId, episodeKey, resume, playing) {
+    var run = v.discovery;
+    if (!run || !run.id || openingPlay || changingSource || nativePending || !playing && v.pendingLine) return;
+    var args = { searchId: run.id, lineId: lineId };
+    if (episodeKey != null) { args.episodeKey = episodeKey; args.resume = !!resume; }
+    if (playing) requestPlay('detailPlay', v.item, args, returned);
+    else {
+      v.pendingLine = lineId;
+      renderDiscovery(v);
+      request('detailPlay', args, returned);
+    }
+    function returned(data, error) {
+      if (run !== detailRun) return;
+      if (!playing) v.pendingLine = '';
+      if (error) {
+        if (playing) playedKey = '';
+        v.playError = error;
+        toast(error);
+      } else {
+        v.playError = '';
+        if (data.refresh) {
+          if (playing) playedKey = '';
+          if (v.folder) closeDetailFolder(v);
+          resumeDiscovery(run);
+        }
+      }
+      renderDiscovery(v);
+    }
+  }
+
+  function openDetailFolder(v, line) {
+    if (modal || !v.discovery || !v.discovery.id) return;
+    remember(v);
+    var m = modal = { mode: 'folder', v: v, run: v.discovery, line: line, pages: [], returnKey: v.lineReturnKey || 'line:' + str(line.id) };
+    v.folder = m;
+    overlay.hidden = false;
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'folder-title');
+    surface.setAttribute('aria-hidden', 'true');
+    m.panel = scrolling(append(overlay, 'section', 'drawer folder-drawer'), 'detail-folder', 'y');
+    enterFolder(m, str(line.folderId), line.name || line.siteName || '网盘目录');
+    window.TVProUI.reveal(m.panel, true);
+  }
+
+  function enterFolder(m, id, title) {
+    var previous = m.pages[m.pages.length - 1];
+    if (previous) {
+      previous.focus = document.activeElement.getAttribute('data-key');
+      previous.scroll = m.panel.scrollTop;
+    }
+    var page = { id: id, title: title, items: [], seen: new Set(), page: 0, more: false, scroll: 0, focus: '' };
+    m.pages.push(page);
+    readFolder(m, page);
+  }
+
+  function readFolder(m, page) {
+    if (page.loading || m.run !== detailRun) return;
+    page.loading = true;
+    page.error = '';
+    page.focus = document.activeElement.getAttribute('data-key');
+    page.scroll = page.page ? m.panel.scrollTop : 0;
+    drawFolder(m, page);
+    var number = page.page + 1;
+    request('detailFolder', { searchId: m.run.id, lineId: str(m.line.id), folderId: page.id, page: number }, function (data, error) {
+      page.loading = false;
+      if (m !== modal || m.run !== detailRun) return;
+      page.error = error;
+      if (!error) {
+        var before = page.items.length;
+        array(data.items).forEach(function (item) {
+          var key = JSON.stringify([item.id, item.lineId, item.episodeKey]);
+          if (page.seen.has(key) || !str(item.id)) return;
+          page.seen.add(key); page.items.push(item);
+        });
+        page.page = number;
+        page.more = !!data.more && page.items.length > before;
+      }
+      if (m.pages[m.pages.length - 1] === page) {
+        page.focus = document.activeElement.getAttribute('data-key');
+        page.scroll = m.panel.scrollTop;
+        drawFolder(m, page);
+      }
+    });
+  }
+
+  function drawFolder(m, page) {
+    var panel = m.panel;
+    panel.textContent = '';
+    var head = append(panel, 'div', 'drawer-head');
+    append(head, 'h2', 'single-line', page.title).id = 'folder-title';
+    drawerUpdate(head);
+    button(head, 'folder-up', m.pages.length > 1 ? '上一级' : '返回线路', 'chip', back);
+    if (m.pages.length > 1) append(panel, 'p', 'quiet folder-path', m.pages.map(function (p) { return p.title; }).join(' / '));
+    page.items.forEach(function (item, i) {
+      var node = button(panel, 'file:' + i, '', 'source-option', function () {
+        if (openingPlay || nativePending || changingSource) return;
+        if (item.folder) enterFolder(m, str(item.folderId || item.id), item.title || item.name || '文件夹');
+        else if (str(item.lineId) && item.episodeKey != null) {
+          m.v.resumeTarget = null;
+          m.v.folderTarget = { id: str(item.id), site: str(item.site || m.line.site), source: str(item.source || m.line.source) };
+          invokeLine(m.v, str(item.lineId), str(item.episodeKey), true, true);
+        } else toast('该文件尚未返回播放入口');
+      });
+      append(node, 'span', 'single-line', item.title || item.name || '未命名文件');
+      append(node, 'small', '', item.folder ? '文件夹' : '文件');
+    });
+    if (page.error) {
+      append(panel, 'p', 'notice-inline', page.error);
+      button(panel, 'folder-more', '重试', 'chip', function () { readFolder(m, page); });
+    } else if (!page.items.length && !page.loading) append(panel, 'p', 'quiet', '上游返回了空目录。');
+    if (page.loading) busy(append(panel, 'p', 'quiet', page.items.length ? '正在读取下一页…' : '正在读取目录…'), true);
+    if (!page.error && (page.more || page.loading && page.page)) button(panel, 'folder-more',
+      page.loading ? '正在加载…' : '加载更多', 'chip', function () { readFolder(m, page); }).setAttribute('aria-disabled', String(page.loading));
+    panel.scrollTop = page.scroll;
+    focusIndex = null;
+    moveFocus(focusKeyNode(page.focus) || focusKeyNode('file:0') || focusKeyNode('folder-up'), !!page.focus);
+  }
+
+  function closeDetailFolder(v) {
+    if (!v.folder || modal !== v.folder) return;
+    var key = v.folder.returnKey;
+    v.folder = null;
+    closeDrawer(key);
+  }
+
+  function refreshAfterLogin(v) {
+    var login = v.pendingLogin;
+    if (view !== v || !login || !login.returned || nativePending || openingPlay) return;
+    v.pendingLogin = null;
+    if (login.id && v.discovery && v.discovery.id === login.searchId) invokeLine(v, login.id, null, false, false);
+    else { startDiscovery(v); renderDiscovery(v); }
+  }
+
+  function startLogin(v, line) {
+    if (nativePending || openingPlay || changingSource) return;
+    v.loginPrompt = null;
+    v.pendingLogin = { id: str(line && line.id), searchId: v.discovery && v.discovery.id, returned: false };
+    openNative('wexSetup', {}, function (error) {
+      if (error) { v.pendingLogin = null; toast(error); }
+      else refreshAfterLogin(v);
+    });
+    renderDiscovery(v);
+  }
+
+  var lineStates = { ready: '可播放', candidate: '待核对', login: '需登录', folder: '网盘目录',
+    unavailable: '暂不可用', timeout: '请求超时' };
+
+  function lineAction(v, line) {
+    if (ready(line)) { chooseLine(v, line); return; }
+    if (line.status === 'candidate' && (line.action === 'inspect' || line.action === 'folder')) {
+      v.review = line; renderDiscovery(v); focusKey('review-open'); window.TVProUI.reveal(v.ui.reviewBox);
+    } else if (line.status === 'login') {
+      v.loginPrompt = line;
+      renderDiscovery(v);
+      focusKey('login-open');
+      window.TVProUI.reveal(v.ui.loginBox);
+    } else if (line.status === 'folder') {
+      openDetailFolder(v, line);
+    } else if (line.action === 'activate' || line.action === 'retry') {
+      invokeLine(v, str(line.id), null, false, false);
+    } else {
+      toast(str(line.message) || (line.status === 'candidate' ? '尚未确认这条结果属于当前作品' : '该来源暂未提供可播放的线路'));
+    }
+  }
+
+  function text(node, value) {
+    value = str(value);
+    if (node.textContent !== value) node.textContent = value;
+  }
+
+  function samePlayerLine(line, old) {
+    return (!old.source || line.source === old.source) && line.site === old.site && str(line.vodId) === old.vodId && str(line.flag) === old.flag;
+  }
+
+  function selectedAlternate(v, lines) {
+    if (v.switchFrom) return lines.find(function (line) { return !samePlayerLine(line, v.switchFrom) && !!matchedEpisode(v, line); });
+    if (!v.lastPlayedLine || !v.playedEpisode) return null;
+    return lines.find(function (line) {
+      return ready(line) && line.id !== v.lastPlayedLine && aligned(line, v.playedEpisode.key, v.playedEpisode.name);
+    });
+  }
+
+  function lineGrid(v, grid, eligible, limit, prefix) {
+    if (!grid.nodes) {
+      grid.nodes = new Map();
+      grid.addEventListener('focusout', function (event) {
+        if (!grid.pinnedOrder || grid.contains(event.relatedTarget)) return;
+        setTimeout(function () {
+          if (view === v && !modal && !v.review && !v.loginPrompt && !grid.contains(document.activeElement) && screen.contains(grid)) {
+            renderLines(v, linesFor(v));
+          }
+        }, 0);
+      });
+    }
+    var nodes = grid.nodes;
+    var focused = document.activeElement;
+    if (!grid.contains(focused) && (v.loginPrompt || v.review || v.pendingLogin || v.folder) &&
+      str(v.lineReturnKey).indexOf(prefix) === 0) focused = nodes.get(v.lineReturnKey.slice(prefix.length)) || focused;
+    var pinned = grid.contains(focused) && eligible.find(function (l) {
+      return l.id === focused.line.id || sameLocalLine(v, focused.line, l);
+    });
+    var index = pinned ? Array.prototype.indexOf.call(grid.children, focused) : -1;
+    var visible = focusedSlice(eligible, limit, pinned, index);
+    grid.pinnedOrder = !!pinned && eligible[index] !== pinned;
+    if (pinned && pinned.id !== focused.line.id) {
+      var duplicate = nodes.get(str(pinned.id));
+      if (duplicate && duplicate !== focused) duplicate.remove();
+      nodes.delete(str(focused.line.id));
+      nodes.set(str(pinned.id), focused);
+      focused.setAttribute('data-key', prefix + pinned.id);
+      focusIndex = null;
+    }
+    var keep = new Set(visible.map(function (line) { return str(line.id); }));
+    nodes.forEach(function (node, id) {
+      if (!keep.has(id)) { node.remove(); nodes.delete(id); focusIndex = null; }
+    });
+    var ordered = visible.map(function (line) {
+      var id = str(line.id);
+      var node = nodes.get(id);
+      if (!node) {
+        node = button(grid, prefix + id, '', 'route line-card', function () {
+          v.lineReturnKey = node.getAttribute('data-key');
+          lineAction(v, node.line);
+        });
+        node.titleNode = append(node, 'span', 'line-title single-line');
+        node.metaNode = append(node, 'span', 'line-meta single-line');
+        node.marks = append(node, 'span', 'line-marks');
+        nodes.set(id, node);
+        focusIndex = null;
+      }
+      node.line = line;
+      node.setAttribute('data-line-state', str(line.status));
+      text(node.titleNode, line.name || line.siteName || line.sourceName || '线路');
+      var state = line.action === 'activate' ? '切入查询' : lineStates[line.status] || '待核对';
+      var episode = matchedEpisode(v, line);
+      if (ready(line) && (v.episodeKey || v.resumeTarget) && !episode) state = '需另选集';
+      if (line.action === 'retry') state += ' · 重试';
+      if (v.pendingLine === id) state = '正在查询';
+      text(node.metaNode, info([state, line.siteName !== line.name && line.siteName, line.sourceName]));
+      var evidence = lineEvidence(line, episode);
+      if (node.evidence !== evidence) {
+        node.evidence = evidence;
+        node.marks.textContent = '';
+        if (evidence.measured) append(node.marks, 'small', 'measured', '实测 ' + evidence.measured);
+        if (evidence.claim) append(node.marks, 'small', 'claimed', '站标 ' + evidence.claim);
+        if (evidence.episodeClaim && evidence.episodeClaim !== evidence.claim) {
+          append(node.marks, 'small', 'claimed', '本集站标 ' + evidence.episodeClaim);
+        }
+        if (evidence.hint) append(node.marks, 'small', 'hint', '站名线索 ' + evidence.hint);
+      }
+      selectMark(node, !!v.line && v.line.id === id);
+      return node;
+    });
+    orderButtons(grid, ordered, focused);
+  }
+
+  function renderLines(v, all) {
+    var ui = v.ui;
+    var filters = { all: function () { return true; }, ready: ready,
+      login: function (l) { return l.status === 'login' || l.status === 'folder'; },
+      pending: function (l) { return l.status === 'candidate'; },
+      failed: function (l) { return l.status === 'timeout' || l.status === 'unavailable'; } };
+    lineGrid(v, ui.lines, all, 4, 'line:');
+    visibleWhen(ui.full, v.expanded);
+    var filtered = v.expanded ? all.filter(filters[v.lineFilter]) : [];
+    if (v.expanded) lineGrid(v, ui.fullLines, filtered, v.visibleLines, 'all-line:');
+    Array.prototype.forEach.call(ui.filters.children, function (node) { selectMark(node, node.filter === v.lineFilter); });
+    visibleWhen(ui.expand, all.length > 0 || v.expanded);
+    text(ui.expand, v.expanded ? '收起线路' : '全部线路（' + all.length + '）');
+    visibleWhen(ui.noLines, v.expanded && !filtered.length);
+    visibleWhen(ui.nextLines, v.expanded && filtered.length > v.visibleLines);
+  }
+
+  function visibleWhen(node, yes) {
+    if (node.hidden === !yes) return;
+    node.hidden = !yes;
+    focusIndex = null;
+  }
+
+  function renderEpisodes(v) {
+    var ui = v.ui;
+    var line = v.line;
+    var eps = ready(line) ? line.episodes : [];
+    var selected = findEpisode(line, v.episodeKey, v.episodeName);
+    visibleWhen(ui.epSection, eps.length > 1 || (eps.length === 1 && !selected));
+    if (ui.epSection.hidden) return;
+    var size = 40;
+    var pageIndex = v.range == null ? Math.floor(Math.max(0, eps.indexOf(selected)) / size) : v.range;
+    text(ui.epTitle, selected ? '已选 ' + (selected.name || '正片') : '请选择剧集');
+    if (ui.episodeSource !== eps || ui.pageIndex !== pageIndex) {
+      ui.epChoices.textContent = '';
+      if (ui.episodeSource !== eps) {
+        ui.epRanges.textContent = '';
+        if (eps.length > size) {
+          for (var start = 0; start < eps.length; start += size) {
+            (function (n) {
+              button(ui.epRanges, 'range:' + n, (n * size + 1) + '–' + Math.min((n + 1) * size, eps.length), 'chip', function () {
+                v.range = n;
+                renderEpisodes(v);
+              });
+            })(start / size);
+          }
+        }
+      }
+      ui.episodeSource = eps;
+      ui.pageIndex = pageIndex;
+      eps.slice(pageIndex * size, (pageIndex + 1) * size).forEach(function (ep, i) {
+        var node = button(ui.epChoices, 'episode:' + str(ep.key), ep.name || ('第 ' + (i + 1 + pageIndex * size) + ' 项'), 'chip single-line', function () {
+          v.userSelected = true;
+          selectEpisode(v, line, ep);
+          playSelection(v, true);
+        });
+        node.ep = ep;
+      });
+      focusIndex = null;
+    }
+    Array.prototype.forEach.call(ui.epRanges.children, function (node, i) { selectMark(node, i === pageIndex); });
+    visibleWhen(ui.epRanges, eps.length > size);
+    Array.prototype.forEach.call(ui.epChoices.children, function (node) { selectMark(node, node.ep === selected); });
+  }
+
+  function updateLineProgress(v, summary) {
+    var run = v.discovery, count = summary.ready;
+    var message;
+    if (run && run.error) message = run.error;
+    else if (!run || !run.done) message = (count ? '已找到 ' + count + ' 条可播放线路 · ' : '') +
+      (run && run.total ? '已查 ' + run.completed + '/' + run.total + ' 个站点' : '正在查找播放线路…');
+    else if (count) message = '已找到 ' + count + ' 条可播放线路';
+    else if (summary.actionable) message = '选择下方来源继续查看。';
+    else if (run.failed || summary.failed) message = '部分来源未响应，可选择对应站点重试。';
+    else if (!sources.enabled.length) message = '尚未启用播放来源。';
+    else message = '已查询启用的站点，暂未找到匹配本片的线路。';
+    if (run && run.failed && count) message += ' · ' + run.failed + ' 个站点查询失败';
+    text(v.ui.progress, message);
+    busy(v.ui.progress, !run || !run.done && !run.error);
+  }
+
+  function renderDiscovery(v) {
+    if (view !== v || !v.ui) return;
+    var ui = v.ui;
+    var run = v.discovery;
+    var oldFocus = document.activeElement;
+    var oldKey = oldFocus && oldFocus.getAttribute('data-key');
+    var oldEpisode = v.episodeKey, oldName = v.episodeName;
+    var all = linesFor(v);
+    if (v.switchFrom && v.resumeTarget && !v.resumeTarget.exact) {
+      var original = all.find(function (line) { return ready(line) && samePlayerLine(line, v.switchFrom); });
+      if (original) {
+        // Duplicate episode names receive the native URL fingerprint in their published key.
+        var target = v.resumeTarget;
+        var originalEpisode = findEpisode(original, target.key + ':' + v.switchFrom.episodeHash, '') || targetEpisode(v, original);
+        if (originalEpisode) { target.key = str(originalEpisode.key); target.exact = true; }
+      }
+    }
+    reconcileSelection(v, all);
+    if (oldEpisode !== v.episodeKey || oldName !== v.episodeName) {
+      all = linesFor(v);
+      reconcileSelection(v, all);
+    }
+    ui.lineSummary = { ready: all.filter(ready).length,
+      actionable: all.some(function (l) { return l.status === 'folder' || l.status === 'login' || l.action === 'activate'; }),
+      failed: all.some(function (l) { return l.status === 'timeout' || l.status === 'unavailable'; }) };
+    updateLineProgress(v, ui.lineSummary);
+    var message = v.playError || (v.resumeTarget && !v.episodeKey ?
+      info([v.resumeTarget.label, '尚未匹配续播剧集，请核对后选集']) : '');
+    text(ui.playError, message);
+    visibleWhen(ui.playError, !!message);
+    visibleWhen(ui.sourceSettings, sources.status === 'error' || sources.status === 'ready' &&
+      (!sources.active || !sources.enabled.length || !!run && (run.done || run.error) && !all.length));
+    var supplement = all.find(function (l) { return ready(l) && l.localIndex == null && (l.description || l.poster); });
+    if (supplement && v.supplement !== supplement) {
+      v.supplement = supplement;
+      updateDetailHead(v);
+    }
+    renderLines(v, all);
+    renderEpisodes(v);
+    var selected = findEpisode(v.line, v.episodeKey, v.episodeName);
+    var label = '查看线路';
+    if (selected) {
+      label = v.line.episodes.length > 1 && selected.name ? '播放 ' + selected.name : '播放';
+      if (v.data && v.line.localIndex === Number(v.data.targetRoute) && selected.index === Number(v.data.targetEpisode) && v.data.playLabel) label = v.data.playLabel;
+    } else if (ready(v.line)) label = '选择剧集';
+    else if (run && (run.done || run.error) && !all.length) label = '重新查询';
+    text(ui.main, label);
+    visibleWhen(ui.retry, !!run && (!!run.error || run.done));
+    visibleWhen(ui.loginBox, !!v.loginPrompt);
+    visibleWhen(ui.reviewBox, !!v.review);
+    if (v.review) text(ui.reviewNote, info([v.review.name, v.review.siteName, v.review.note]));
+    ui.alternate = selectedAlternate(v, all);
+    visibleWhen(ui.altPlay, !!ui.alternate);
+    if (!modal && oldKey && (!surface.contains(oldFocus) || oldFocus.closest('[hidden]'))) {
+      moveFocus(focusKeyNode(oldKey) || (oldKey.indexOf('all-line:') === 0 && (ui.fullLines.firstChild || ui.filters.firstChild)) ||
+        (oldKey.indexOf('line:') === 0 && ui.lines.firstChild) || ui.main);
+    }
+    if (v.switchFrom) {
+      text(ui.switchHint, ui.alternate ? '已保留本集。选择推荐线路后按播放，或选「换线播本集」。' :
+        run && (run.done || run.error) ? '暂时没有匹配本集的替代线路，可刷新线路或手动核对剧集。' : '正在查找同集替代线路…');
+      visibleWhen(ui.switchHint, true);
+      if (!modal && v.seekLineFocus) {
+        var alternative = ui.alternate && (ui.lines.nodes.get(str(ui.alternate.id)) || ui.altPlay);
+        var destination = alternative || ui.lines.firstChild || (!ui.retry.hidden && ui.retry) || ui.switchHint;
+        if (destination !== document.activeElement) moveFocus(destination);
+        if (alternative || run && (run.done || run.error)) v.seekLineFocus = false;
+      }
+    } else visibleWhen(ui.switchHint, false);
+  }
+
+  function updateDetailHead(v) {
+    if (view !== v || !v.ui) return;
+    var ui = v.ui, d = v.data || {}, item = v.item;
+    text(ui.title, nameOf(item.title ? item : d));
+    text(ui.meta, info([d.meta || item.meta, d.remarks || item.remarks]));
+    text(ui.synopsis, textValue(d.description || item.description || v.supplement && v.supplement.description));
+    var imageData = d;
+    if (!d.poster && !item.poster && v.supplement && v.supplement.poster) imageData = v.supplement;
+    var artKey = [imageData.artworkHero || item.artworkHero, imageData.backdrop || item.backdrop, imageData.artworkFallback || item.artworkFallback, imageData.poster || item.poster].join('|');
+    if (ui.artKey !== artKey) {
+      if (ui.art) ui.art.remove();
+      ui.art = backdrop(ui.intro, item, imageData);
+      ui.intro.insertBefore(ui.art, ui.intro.firstChild);
+      ui.artKey = artKey;
+    }
+    visibleWhen(ui.original, v.origin !== sources.active && hasSource(v.origin));
+    visibleWhen(ui.keep, !!v.data);
+    text(ui.keep, d.kept ? '已收藏' : '收藏');
+    selectMark(ui.keep, !!d.kept);
+    visibleWhen(ui.follow, !!(d.canFollow || d.followed || item.followed));
+    text(ui.follow, d.followed || item.followed ? '已追剧' : '＋ 追剧');
+    selectMark(ui.follow, !!(d.followed || item.followed));
+    text(ui.metadataError, v.error ? '片单资料暂未读全 · ' + v.error : '');
+    visibleWhen(ui.metaRetry, !!v.error);
+  }
+
+  function renderDetail(v) {
+    if (!v.ui || !screen.contains(v.ui.section)) {
+      var ui = v.ui = {};
+      var section = ui.section = append(screen, 'article', 'detail');
+      ui.intro = append(section, 'div', 'detail-intro');
+      var head = append(ui.intro, 'div', 'feature');
+      ui.title = append(head, 'h1');
+      ui.meta = append(head, 'p', 'metadata');
+      ui.synopsis = append(head, 'p', 'synopsis');
+      var actions = row(head, 'actions detail-actions');
+      ui.main = button(actions, 'detail-main', '查看线路', 'pill primary', function () {
+        if (findEpisode(v.line, v.episodeKey, v.episodeName)) playSelection(v);
+        else if (ready(v.line)) moveFocus(ui.epChoices.firstChild);
+        else if (ui.lines.firstChild) moveFocus(ui.lines.firstChild);
+        else if (v.discovery && (v.discovery.done || v.discovery.error)) { startDiscovery(v); renderDiscovery(v); }
+        else moveFocus(ui.back);
+      });
+      ui.altPlay = button(actions, 'detail-alternate', '换线播本集', 'pill', function () {
+        var line = ui.alternate;
+        if (!line) return;
+        selectEpisode(v, line, v.switchFrom ? matchedEpisode(v, line) : aligned(line, v.playedEpisode.key, v.playedEpisode.name));
+        playSelection(v, true);
+      });
+      ui.main.setAttribute('data-role', 'playback');
+      ui.altPlay.setAttribute('data-role', 'playback');
+      ui.keep = button(actions, 'keep', '收藏', 'pill', function () {
+        if (!v.data || v.keepPending) return;
+        v.keepPending = true;
+        request('keep', { origin: v.origin, site: str(v.item.site), id: str(v.item.id), kept: !v.data.kept }, function (data, error) {
+          v.keepPending = false;
+          if (!error && v.data) { v.data.kept = !!data.kept; updateDetailHead(v); }
+          if (view === v) toast(error || (data.kept ? '已收藏' : '已取消收藏'));
+        });
+      });
+      ui.follow = button(actions, 'follow', '追剧', 'pill follow', function () { setFollow(v, !!(v.item.followed || v.data && v.data.followed)); });
+      ui.original = button(actions, 'detail-origin', '切回原片单', 'pill', function () { chooseSource('select', { id: v.origin }, false); });
+      ui.back = button(actions, 'detail-back', '返回', 'pill', back);
+      ui.metadataError = append(head, 'p', 'quiet');
+      var recovery = row(head, 'actions');
+      ui.metaRetry = button(recovery, 'meta-retry', '重读片单资料', 'chip', function () { readDetail(v); });
+      ui.sourceSettings = sourceAction(recovery);
+      var pane = append(section, 'section', 'detail-section');
+      var title = append(pane, 'div', 'section-head');
+      append(title, 'h2', '', '推荐线路');
+      ui.progress = append(title, 'span', 'quiet');
+      ui.progress.setAttribute('role', 'status');
+      ui.progress.setAttribute('aria-live', 'polite');
+      ui.switchHint = append(pane, 'p', 'switch-hint');
+      ui.switchHint.setAttribute('data-key', 'switch-hint');
+      ui.switchHint.tabIndex = -1;
+      ui.switchHint.hidden = true;
+      ui.playError = append(pane, 'p', 'notice-inline');
+      ui.lines = row(pane, 'line-grid');
+      var tools = row(pane, 'actions');
+      ui.expand = button(tools, 'detail-expand', '全部线路', 'chip', function () {
+        v.expanded = !v.expanded; v.lineFilter = 'all'; v.visibleLines = 24; renderDiscovery(v);
+        if (v.expanded) window.TVProUI.reveal(ui.full);
+      });
+      ui.full = append(pane, 'div', 'all-lines');
+      ui.filters = row(ui.full, 'route-filters');
+      [['all','全部'],['ready','可播放'],['login','网盘与授权'],['pending','待检查'],['failed','失败与超时']].forEach(function (f) {
+        var btn = button(ui.filters, 'filter:' + f[0], f[1], 'chip', function () { v.lineFilter = f[0]; v.visibleLines = 24; renderDiscovery(v); });
+        btn.filter = f[0];
+      });
+      ui.fullLines = row(ui.full, 'line-grid');
+      ui.noLines = append(ui.full, 'p', 'quiet', '尚无此状态的线路');
+      ui.nextLines = button(row(ui.full, 'actions'), 'more-lines', '更多线路', 'chip', function () { v.visibleLines += 24; renderDiscovery(v); });
+      ui.retry = button(tools, 'detail-retry', '刷新线路', 'chip', function () {
+        if (v.discovery && v.discovery.error && v.discovery.id) resumeDiscovery(v.discovery);
+        else startDiscovery(v);
+        renderDiscovery(v);
+      });
+      ui.loginBox = stateBlock(pane, '网盘授权', '打开王二小的网盘配置，完成授权后返回本片刷新线路。');
+      var authActions = row(ui.loginBox, 'actions');
+      button(authActions, 'login-open', '打开授权', 'pill primary', function () { startLogin(v, v.loginPrompt); });
+      button(authActions, 'login-cancel', '取消', 'pill', function () {
+        v.loginPrompt = null; renderDiscovery(v); focusKey(v.lineReturnKey || 'detail-main');
+      });
+      ui.reviewBox = stateBlock(pane, '核对候选作品', '');
+      ui.reviewNote = append(ui.reviewBox, 'p');
+      var reviewActions = row(ui.reviewBox, 'actions');
+      button(reviewActions, 'review-open', '确认是本片，查看线路', 'pill', function () {
+        var line = v.review; v.review = null;
+        renderDiscovery(v);
+        if (!line) return;
+        if (line.action === 'folder') openDetailFolder(v, line);
+        else invokeLine(v, str(line.id), null, false, false);
+      });
+      button(reviewActions, 'review-cancel', '返回', 'pill', back);
+      ui.epSection = append(section, 'section', 'detail-section episode-section');
+      var epHead = append(ui.epSection, 'div', 'section-head');
+      append(epHead, 'h2', '', '选集');
+      ui.epTitle = append(epHead, 'span', 'quiet');
+      ui.epRanges = scrolling(row(ui.epSection, 'rail sub-rail'), 'episode-ranges', 'x');
+      ui.epChoices = row(ui.epSection, 'episode-list');
+    }
+    updateDetailHead(v);
+    renderDiscovery(v);
+  }
+
+  function keyed(root) {
+    return Array.prototype.filter.call(root.querySelectorAll('[data-key]'), function (node) {
+      return !node.disabled && !node.closest('[hidden]');
+    });
+  }
+
+  function byAttr(nodes, attr, value) {
+    if (value == null) return null;
+    return nodes.find(function (node) { return node.getAttribute(attr) === value; });
+  }
+
+  function focusMap() {
+    if (focusIndex) return focusIndex;
+    var nodes = keyed(modal ? overlay : surface);
+    var map = focusIndex = { nodes: nodes, keys: new Map(), indices: new Map(), cells: new Map(),
+      rows: [], groups: [], activeGroup: null, groupIndices: new Map() };
+    var previous = null, current, columns;
+    nodes.forEach(function (node, i) {
+      map.keys.set(node.getAttribute('data-key'), node);
+      map.indices.set(node, i);
+      if (modal) return;
+      if (node.classList.contains('group')) {
+        map.groupIndices.set(node, map.groups.length);
+        map.groups.push(node);
+        if (node.getAttribute('aria-pressed') === 'true') map.activeGroup = node;
+        return;
+      }
+      var owner = topbar.contains(node) || node === updateBadge && !topbar.hidden ? topbar : node.closest('[data-row]') || node.parentElement;
+      if (owner !== previous) {
+        columns = owner.classList.contains('grid') ? (view.kind === 'category' ? 4 : 5) :
+          owner.classList.contains('line-grid') || owner.classList.contains('feature-grid') ? 4 :
+          owner.classList.contains('episode-list') ? 6 : Infinity;
+        current = null;
+        previous = owner;
+      }
+      if (!current || current.length === columns) { current = []; map.rows.push(current); }
+      map.cells.set(node, [map.rows.length - 1, current.length]);
+      current.push(node);
+    });
+    return map;
+  }
+
+  function focusKeyNode(key) { return key && focusMap().keys.get(key); }
+  function focusKey(key) { moveFocus(focusKeyNode(key)); }
+
+  function remember(v) {
+    if (painted !== v) return;
+    var original = document.activeElement;
+    if (!modal && surface.contains(original) && original.hasAttribute('data-key')) {
+      var zone = original.getAttribute('data-zone');
+      var siblings = zone ? Array.prototype.indexOf.call(original.parentNode.children, original) : -1;
+      v.focus = { key: original.getAttribute('data-key'), item: original.getAttribute('data-item'),
+        zone: zone, index: siblings };
+    }
+    v.scroll.screen = [screen.scrollLeft, screen.scrollTop];
+    Array.prototype.forEach.call(screen.querySelectorAll('[data-scroll]'), function (node) {
+      v.scroll[node.getAttribute('data-scroll')] = [node.scrollLeft, node.scrollTop];
+    });
+  }
+
+  function restoreScroll(v) {
+    var remembered = v.scroll;
+    function restore(node) {
+      var pos = remembered[node.getAttribute('data-scroll')] || [0, 0];
+      node.scrollLeft = pos[0];
+      node.scrollTop = pos[1];
+    }
+    restore(screen);
+    Array.prototype.forEach.call(screen.querySelectorAll('[data-scroll]'), restore);
+  }
+
+  function isHomeAnchor(node) {
+    return view.kind === 'home' && (topbar.contains(node) || !!node.closest('.hero, .hero-empty'));
+  }
+
+  function homeTop() {
+    screen.scrollTop = 0;
+    document.body.classList.remove('scrolled');
+  }
+
+  function moveFocus(node, restorePosition) {
+    if (!node) return;
+    if (document.activeElement !== node) {
+      try { node.focus({ preventScroll: true }); } catch (e) { node.focus(); }
+    }
+    if (isHomeAnchor(node)) homeTop();
+    else if (!restorePosition && !topbar.contains(node)) {
+      node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+
+  function restoreFocus(v, wanted, restorePosition) {
+    var nodes = focusMap().nodes;
+    var saved = v.focus || {};
+    var target = focusKeyNode(wanted) || focusKeyNode(saved.key) || byAttr(nodes, 'data-item', saved.item);
+    if (!target && saved.zone) {
+      var same = nodes.filter(function (n) { return n.getAttribute('data-zone') === saved.zone; });
+      target = same[Math.min(Math.max(0, saved.index), same.length - 1)];
+    }
+    if (!target) {
+      var defaults = {
+        home: ['feature-main', 'retry-home', 'choose-source', 'nav-home'],
+        detail: ['detail-main', 'choose-source', 'detail-back'],
+        search: ['query', 'nav-search'],
+        more: ['feature:live', 'nav-more'],
+        settings: ['settings:' + (v.section || 'sources'), 'nav-more'],
+        library: ['library:' + v.section, 'library-back'],
+        cast: ['tool-back'], files: ['open-files', 'tool-back'],
+        folder: ['folder-back', 'choose-source', 'nav-search'],
+        category: [v.group ? 'group:' + str(v.group.id) : '', 'retry-home', 'choose-source', 'nav-category']
+      };
+      var keys = defaults[v.kind];
+      for (var i = 0; !target && i < keys.length; i++) target = byAttr(nodes, 'data-key', keys[i]);
+    }
+    moveFocus(target || nodes[0], !!restorePosition && !!target && target.getAttribute('data-key') === saved.key);
+  }
+
+  function show(preferred) {
+    var v = view;
+    var same = painted === v && v.version === revision;
+    if (same) remember(v);
+    prepare(v);
+    demand(v);
+    var oldFocus = document.activeElement;
+    var stable = same && ['home','detail','category','search'].indexOf(v.kind) >= 0;
+    if (!stable) screen.textContent = '';
+    topbar.hidden = v.kind === 'detail';
+    document.body.className = v.kind;
+    var tab = v.kind === 'folder' ? 'search' : ['library','files','cast','settings'].indexOf(v.kind) >= 0 ? 'more' : v.kind;
+    Array.prototype.forEach.call(topbar.querySelectorAll('.nav'), function (b) {
+      if (b.getAttribute('data-key') === 'nav-' + tab) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+    if (v.kind === 'home') renderHome();
+    else if (v.kind === 'category') renderCategory(v);
+    else if (v.kind === 'search') renderSearch(v);
+    else if (v.kind === 'more') renderMore(v);
+    else if (v.kind === 'settings') renderSettings(v);
+    else if (v.kind === 'folder') renderFolder(v);
+    else if (v.kind === 'library') renderLibrary(v);
+    else if (v.kind === 'files' || v.kind === 'cast') renderTool(v);
+    else renderDetail(v);
+    painted = v;
+    focusIndex = null;
+    if (!stable) restoreScroll(v);
+    if (!modal && (preferred || !same || !surface.contains(oldFocus) || oldFocus.closest('[hidden]'))) restoreFocus(v, preferred, !preferred);
+    updateHeader();
+    if (!same) window.TVProUI.reveal(screen);
+    if (!autoChecked && (heroResume.record || home.status === 'ready' || home.status === 'error' ||
+      sources.status === 'error' || sources.status === 'ready' && (!sources.active || v.kind !== 'home'))) {
+      autoChecked = true;
+      setTimeout(function () { syncRelease(true); }, 0);
+    }
+  }
+
+  function push(v) {
+    cancelPresentation();
+    remember(view);
+    if (view.kind === 'search') cancelSuggestions(view);
+    stack.push(view);
+    view = v;
+    show();
+  }
+
+  function openTab(kind) {
+    if (view === tabs[kind]) {
+      if (kind === 'home') { homeTop(); focusKey('feature-main'); }
+      return;
+    }
+    cancelPresentation();
+    stopDiscovery();
+    remember(view);
+    if (view.kind === 'search') cancelSuggestions(view);
+    stack = kind === 'home' ? [] : [tabs.home];
+    view = tabs[kind];
+    if (kind === 'home') { view.focus = null; view.scroll.screen = [0, 0]; }
+    show(kind === 'home' ? 'feature-main' : '');
+    if (kind === 'home') homeTop();
+  }
+
+  function openDetail(item, resumeTarget) {
+    if (item.folder === true) {
+      var folder = page('folder', item);
+      folder.origin = str(item.source) || sources.active;
+      push(folder);
+      return;
+    }
+    var next = page('detail', item);
+    next.origin = str(item.source) || sources.active;
+    prepare(next);
+    next.resumeTarget = resumeTarget || null;
+    if (home.detail && home.feature && itemKey(home.feature) === itemKey(item) && next.origin === sources.active) {
+      next.data = home.detail;
+      next.status = 'ready';
+      prepareLocalLines(next);
+    }
+    push(next);
+  }
+
+  function openNative(op, args, done) {
+    if (changingSource || nativePending || openingPlay) return false;
+    var pending = nativePending = { view: view, key: document.activeElement.getAttribute('data-key') };
+    pending.id = request(op, args, function (_, error) {
+      if (nativePending !== pending) return;
+      nativePending = null;
+      if (done) done(error);
+      else if (error) toast(error);
+    });
+    return true;
+  }
+
+  function cancelPresentation() {
+    finishOpening(true);
+    if (!nativePending) return;
+    window.TV.cancelPresentation(nativePending.id);
+    releaseReturn = null;
+    var owner = nativePending.view;
+    nativePending = null;
+    if (owner.kind === 'more') setMoreFeedback(owner, '');
+    owner.pendingLogin = null;
+  }
+
+  function updateHeader() {
+    if (view.kind === 'home') {
+      document.body.classList.toggle('has-hero', !!screen.querySelector('.hero'));
+      document.body.classList.toggle('scrolled', screen.scrollTop > window.innerWidth * .18);
+    }
+  }
+  screen.addEventListener('scroll', updateHeader);
+
+  function openDrawer(mode) {
+    if (modal) return;
+    remember(view);
+    modal = { mode: mode === 'playback' ? 'playback' : 'list', name: '', url: '', error: '', returnKey: view.focus && view.focus.key };
+    overlay.hidden = false;
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'drawer-title');
+    drawDrawer(sources.active ? (modal.mode === 'playback' ? 'enable:' : 'src:') + sources.active : 'add-source');
+    surface.setAttribute('aria-hidden', 'true');
+    if (sources.status === 'error') { readSources(); drawDrawer(); }
+  }
+
+  function closeDrawer(preferred) {
+    if (!modal) return;
+    cancelPresentation();
+    if (typeof preferred !== 'string') preferred = modal.returnKey;
+    if (modal.mode === 'folder') {
+      preferred = modal.returnKey;
+      modal.v.folder = null;
+    }
+    modal = null;
+    focusIndex = null;
+    overlay.hidden = true;
+    overlay.textContent = '';
+    surface.removeAttribute('aria-hidden');
+    restoreFocus(view, typeof preferred === 'string' ? preferred : '');
+  }
+
+  function addForm(m, drawer) {
+    var form = append(drawer, 'form', '');
+    var nameLabel = append(form, 'label', '', '片源名称');
+    var name = append(nameLabel, 'input', 'field');
+    name.setAttribute('data-key', 'source-title');
+    name.type = 'text';
+    name.autocomplete = 'off';
+    name.placeholder = '例如：家庭片库';
+    name.value = m.name;
+    name.oninput = function () { m.name = name.value; };
+    var urlLabel = append(form, 'label', '', '配置地址');
+    var url = append(urlLabel, 'input', 'field');
+    url.setAttribute('data-key', 'source-url');
+    url.type = 'url';
+    url.autocomplete = 'off';
+    url.placeholder = 'https://';
+    url.value = m.url;
+    url.oninput = function () { m.url = url.value; };
+    function submit() {
+      if (changingSource) return;
+      var key = !m.name.trim() ? 'source-title' : !webUrl(m.url) ? 'source-url' : '';
+      if (key) {
+        m.error = key === 'source-title' ? '请输入片源名称' : '请输入完整的 HTTP 或 HTTPS 配置地址';
+        drawDrawer(key);
+        return;
+      }
+      chooseSource('add', { name: m.name.trim(), url: m.url.trim() }, true);
+    }
+    form.onsubmit = function (event) { event.preventDefault(); submit(); };
+    button(form, 'source-submit', changingSource ? '正在添加…' : '添加片源', 'pill primary', null).type = 'submit';
+  }
+
+  function togglePlayback(id, m) {
+    if (savingPlayback || changingSource) return;
+    var enabled = sources.enabled.slice();
+    var index = enabled.indexOf(id);
+    if (index >= 0) enabled.splice(index, 1);
+    else enabled.push(id);
+    savingPlayback = true;
+    request('playbackSources', { enabled: enabled }, function (data, error) {
+      savingPlayback = false;
+      if (error) m.error = error;
+      else { applySources(data); m.error = ''; show(); }
+      if (modal === m) drawDrawer('enable:' + id);
+      else if (error) toast(error);
+    });
+  }
+
+  function drawDrawer(preferred) {
+    var m = modal;
+    if (!m || m.mode === 'folder') return;
+    var active = document.activeElement.getAttribute('data-key');
+    var old = overlay.querySelector('.drawer');
+    var oldScroll = old && old.mode === m.mode ? old.scrollTop : 0;
+    overlay.textContent = '';
+    var panel = scrolling(append(overlay, 'section', 'drawer'), 'drawer', 'y');
+    panel.mode = m.mode;
+    var head = append(panel, 'div', 'drawer-head');
+    append(head, 'h2', '', m.mode === 'add' ? '添加片源' : '片单与播放源').id = 'drawer-title';
+    drawerUpdate(head);
+    var close = button(head, 'drawer-close', '×', 'icon', closeDrawer);
+    close.setAttribute('aria-label', '关闭来源设置');
+    if (m.mode === 'add') addForm(m, panel);
+    else {
+      var choices = row(panel, 'library-tabs');
+      [['list','片单来源'],['playback','播放来源']].forEach(function (entry) {
+        var node = button(choices, 'mode:' + entry[0], entry[1], 'chip', function () {
+          m.mode = entry[0]; m.error = ''; drawDrawer('mode:' + entry[0]);
+        });
+        selectMark(node, m.mode === entry[0]);
+      });
+      var playback = m.mode === 'playback';
+      append(panel, 'p', 'quiet drawer-info', playback ? '详情会从已启用的来源查找播放线路，可多选。' : '首页、分类和搜索使用这套片单。');
+      if (sources.status === 'loading') busy(append(panel, 'p', 'quiet', '正在读取来源…'), true);
+      if (sources.status === 'error') {
+        append(panel, 'p', 'quiet', sources.error);
+        button(panel, 'retry-src', '重试', 'pill', function () { readSources(); drawDrawer(); });
+      }
+      if (sources.status === 'ready' && !sources.list.length) append(panel, 'p', 'quiet', '尚未添加来源。');
+      sources.list.forEach(function (src) {
+        var id = str(src.id);
+        var selected = playback ? sources.enabled.indexOf(id) >= 0 : id === sources.active;
+        var node = button(panel, (playback ? 'enable:' : 'src:') + id, '', 'source-option', function () {
+          if (playback) togglePlayback(id, m);
+          else if (id === sources.active) closeDrawer();
+          else chooseSource('select', { id: id }, true);
+        });
+        append(node, 'span', 'single-line', src.name || id);
+        append(node, 'small', '', playback ? (selected ? '已启用' : '未启用') : (selected ? '当前片单' : ''));
+        selectMark(node, selected);
+      });
+      var actions = row(panel, 'actions');
+      button(actions, 'add-source', '＋ 添加片源', 'pill', function () {
+        if (changingSource || nativePending || savingPlayback) return;
+        m.mode = 'add'; m.error = ''; drawDrawer('source-title');
+      });
+      if (changingSource) busy(append(panel, 'p', 'quiet notice-inline', '正在切换片单…'), true);
+    }
+    if (m.error) append(panel, 'p', 'notice-inline', m.error).setAttribute('role', 'alert');
+    panel.scrollTop = oldScroll;
+    focusIndex = null;
+    moveFocus(focusKeyNode(preferred) || focusKeyNode(active) || focusKeyNode(m.mode === 'add' ? 'source-title' : 'src:' + sources.active) || focusMap().nodes[0]);
+    if (!old || old.mode !== m.mode) window.TVProUI.reveal(panel, true);
+  }
+
+  function back() {
+    cancelPresentation();
+    if (modal) {
+      if (modal.mode === 'folder') {
+        if (modal.pages.length > 1) {
+          modal.pages.pop(); drawFolder(modal, modal.pages[modal.pages.length - 1]);
+        } else closeDetailFolder(modal.v);
+      } else if (modal.mode === 'add' && !changingSource) {
+        modal.mode = 'list';
+        modal.error = '';
+        drawDrawer('add-source');
+      } else {
+        closeDrawer();
+      }
+      return true;
+    }
+    if (view.kind === 'detail' && (view.loginPrompt || view.review)) {
+      view.loginPrompt = null; view.review = null;
+      renderDiscovery(view);
+      focusKey(view.lineReturnKey || 'detail-main');
+      return true;
+    }
+    if (view.kind === 'settings' && view.confirmCache) {
+      view.confirmCache = false; show('cache-clear');
+      return true;
+    }
+    if (!stack.length) return false;
+    if (view.kind === 'detail') stopDiscovery();
+    remember(view);
+    if (view.kind === 'search') cancelSuggestions(view);
+    view = stack.pop();
+    show();
+    return true;
+  }
+  window.GuanyingBack = back;
+
+  window.GuanyingExternalSearch = function (query) {
+    query = str(query).trim();
+    if (!query) return;
+    var search = tabs.search;
+    cancelSuggestions(search);
+    search.draft = search.query = query;
+    search.status = 'idle';
+    if (modal) closeDrawer();
+    if (view !== search) {
+      openTab('search');
+    } else {
+      var field = screen.querySelector('.field');
+      if (field) field.value = query;
+      show('search-submit');
+    }
+  };
+
+  window.GuanyingNativeSourceChanged = function () {
+    sourceRefreshPending = true;
+    readSources();
+  };
+
+  window.GuanyingPlayerReturned = function (change) {
+    finishOpening(false);
+    if (!change || !valid(change.item)) return;
+    var target = { key: str(change.episodeKey), label: str(change.episodeName) };
+    if (modal) closeDrawer();
+    if (view.kind !== 'detail' || itemKey(view.item) !== itemKey(change.item)) openDetail(change.item, target);
+    var v = view;
+    v.resumeTarget = target;
+    v.switchFrom = change;
+    v.seekLineFocus = true;
+    v.playError = '';
+    v.userSelected = v.resumingItem = false;
+    renderDiscovery(v);
+  };
+
+  window.GuanyingResume = function (activityResumed) {
+    if (activityResumed) { window.TVProUI.motionSetting(); syncRelease(false); readHero(); }
+    if (sources.status !== 'ready') return;
+    var v = view;
+    if (activityResumed) {
+      if (v.kind === 'detail' && v.pendingLogin) {
+        v.pendingLogin.returned = true;
+        refreshAfterLogin(v);
+      } else if (playedKey) {
+        returningFromPlayer = true;
+        if (v.kind === 'detail' && playedKey === itemKey(v.item)) {
+          v.resumingItem = !v.userSelected;
+          v.returnedLine = v.line && v.lastPlayedLine === v.line.id ? v.line : null;
+          if (v.discovery && v.discovery.id) pollDiscovery(v.discovery);
+          renderDiscovery(v);
+        }
+      }
+      if (v.kind === 'library') { readLibrary(v); }
+      if (!modal && !surface.contains(document.activeElement)) restoreFocus(v);
+    }
+    scheduleShelf();
+  };
+
+  function nextFocus(origin, dir) {
+    var map = focusMap();
+    var offset = dir === 'up' || dir === 'left' ? -1 : 1;
+    if (modal) {
+      var pos = map.indices.get(origin);
+      return map.nodes[Math.max(0, Math.min((pos == null ? -1 : pos) + offset, map.nodes.length - 1))];
+    }
+    var group = map.groupIndices.get(origin);
+    var activeGroup = map.activeGroup || map.groups[0];
+    if (view.kind === 'search' && dir === 'up' && origin.classList.contains('suggestion')) return map.keys.get('query');
+    if (group != null) {
+      if (dir === 'up') return map.groups[group - 1] || map.keys.get(view.kind === 'settings' ? 'nav-more' : 'nav-category');
+      if (dir === 'down') return map.groups[group + 1];
+      if (dir === 'right' && map.rows[1]) return byAttr(map.rows[1], 'aria-pressed', 'true') || map.rows[1][0];
+      return null;
+    }
+    if (activeGroup && dir === 'down' && topbar.contains(origin)) return activeGroup;
+    var cell = map.cells.get(origin);
+    if (!cell) return map.nodes[0];
+    if (dir === 'left' || dir === 'right') {
+      return map.rows[cell[0]][cell[1] + offset] || (dir === 'left' && !topbar.contains(origin) && activeGroup);
+    }
+    var next = map.rows[cell[0] + offset];
+    return next && next[Math.min(cell[1], next.length - 1)];
+  }
+
+  function keyName(event) {
+    var keys = { ArrowLeft: 'left', Left: 'left', ArrowRight: 'right', Right: 'right',
+      ArrowUp: 'up', Up: 'up', ArrowDown: 'down', Down: 'down', Enter: 'enter',
+      Escape: 'back', Esc: 'back', BrowserBack: 'back', GoBack: 'back', Tab: 'tab' };
+    return keys[event.key] || ({ 37: 'left', 38: 'up', 39: 'right', 40: 'down',
+      13: 'enter', 23: 'enter', 27: 'back', 461: 'back', 9: 'tab' })[event.keyCode];
+  }
+
+  document.addEventListener('keydown', function (event) {
+    var dir = keyName(event);
+    if (!dir || event.isComposing || event.keyCode === 229 || view.composing) return;
+    initialFocus = false;
+    view.interacted = true;
+    if ((dir === 'up' || dir === 'down' || dir === 'left' || dir === 'right' || dir === 'tab') && !modal) view.seekLineFocus = false;
+    var origin = document.activeElement;
+    if (dir === 'back') {
+      event.preventDefault();
+      if (!back() && !event.repeat) request('background', {}, function () {});
+      return;
+    }
+    if (dir === 'tab') {
+      var nodes = focusMap().nodes;
+      if (nodes.length) {
+        event.preventDefault();
+        var index = nodes.indexOf(origin) + (event.shiftKey ? -1 : 1);
+        moveFocus(nodes[(index + nodes.length) % nodes.length]);
+      }
+      return;
+    }
+    if (dir === 'enter') {
+      if (event.repeat) { event.preventDefault(); return; }
+      if (origin && origin.tagName === 'INPUT' && !origin.editing) {
+        event.preventDefault();
+        origin.editing = true;
+        request('keyboard', {}, function (data, error) {
+          if (error) { origin.editing = false; toast(error); }
+        });
+      } else if (origin && origin.tagName === 'BUTTON') {
+        event.preventDefault();
+        origin.click();
+      }
+      return;
+    }
+    if (origin && origin.tagName === 'INPUT' && (dir === 'left' || dir === 'right')) {
+      var cursor = origin.selectionStart;
+      if (cursor != null && (origin.selectionEnd !== cursor || (dir === 'left' && cursor > 0) ||
+        (dir === 'right' && cursor < origin.value.length))) return;
+    }
+    event.preventDefault();
+    if (!modal && dir === 'down' && view.kind === 'category' && origin.getAttribute('data-zone') === 'category') {
+      prefetchCategory(view, origin.closest('.catalog-results'), origin);
+    }
+    var next = nextFocus(origin, dir);
+    if (next) moveFocus(next);
+  });
+
+  document.addEventListener('focusin', function (event) { if (!modal && isHomeAnchor(event.target)) homeTop(); });
+  document.addEventListener('click', function (event) {
+    var button = event.target.closest('button');
+    var key = button && button.getAttribute('data-key');
+    if (button && (openingPlay && openingPlay.key !== key || nativePending && nativePending.key !== key)) cancelPresentation();
+    if (!modal) view.seekLineFocus = false;
+    initialFocus = false;
+    view.interacted = true;
+    if (event.target.tagName === 'INPUT') event.target.editing = true;
+  }, true);
+  document.addEventListener('input', function (event) { if (event.target.tagName === 'INPUT') event.target.editing = true; });
+  document.addEventListener('focusout', function (event) { if (event.target.tagName === 'INPUT') event.target.editing = false; });
+  var previousHeight = window.innerHeight;
+  window.addEventListener('resize', function () {
+    if (window.innerHeight > previousHeight * 1.12 && document.activeElement.tagName === 'INPUT') document.activeElement.editing = false;
+    previousHeight = window.innerHeight;
+    focusIndex = null;
+  });
+  overlay.addEventListener('click', function (e) { if (e.target === overlay) closeDrawer(); });
+  Array.prototype.forEach.call(topbar.querySelectorAll('.nav'), function (b) {
+    b.onclick = function () { openTab(b.getAttribute('data-key').slice(4)); };
+  });
+  resetResources();
+  syncRelease(false);
+  readHero();
+  readSources();
+  show();
+})();

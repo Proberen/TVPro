@@ -67,6 +67,10 @@ public class ProgressLayout extends RelativeLayout {
         return params;
     }
 
+    public void addOverlayView(View child, LayoutParams params) {
+        super.addView(child, getChildCount(), params);
+    }
+
     @Override
     public void addView(View child, int index, ViewGroup.LayoutParams params) {
         super.addView(child, index, params);

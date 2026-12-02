@@ -4,10 +4,13 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
@@ -44,6 +47,13 @@ public class SettingEnhanceActivity extends BaseActivity {
     private static final String URL_CNB = "https://cnb.cool/fish2035/ext";
 
     private ActivitySettingEnhanceBinding mBinding;
+    private ValueCallback<Uri[]> files;
+    private final androidx.activity.result.ActivityResultLauncher<Intent> filePicker =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                ValueCallback<Uri[]> callback = files;
+                files = null;
+                if (callback != null) callback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.getResultCode(), result.getData()));
+            });
 
     public static void start(Activity activity) {
         activity.startActivity(new Intent(activity, SettingEnhanceActivity.class));
@@ -240,11 +250,31 @@ public class SettingEnhanceActivity extends BaseActivity {
     }
 
     private void openRepo(String url) {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (Exception e) {
-            Notify.show(R.string.manage_page_no_browser);
+        openTool(Uri.parse(url));
+    }
+
+    @Override
+    public void startActivity(Intent intent) {
+        // Management and log dialog actions use ACTION_VIEW. Keep these known local pages in TVPro.
+        if (Intent.ACTION_VIEW.equals(intent.getAction()) && ToolPage.isLocalTool(intent.getData())) {
+            openTool(intent.getData());
+        } else {
+            super.startActivity(intent);
         }
+    }
+
+    private void openTool(Uri page) {
+        new ToolPage(this, page, (callback, params) -> {
+            if (files != null) return false;
+            try {
+                files = callback;
+                filePicker.launch(params.createIntent());
+                return true;
+            } catch (RuntimeException error) {
+                files = null;
+                return false;
+            }
+        }).show();
     }
 
     @Override

@@ -30,6 +30,7 @@
             android:id="@+id/episodes"
             style="@style/Control"
             android:layout_marginEnd="8dp"
+            android:stateListAnimator="@animator/player_action_press"
             android:text="@string/play_episodes" />
 
         <com.google.android.material.textview.MaterialTextView
@@ -50,7 +51,16 @@
             android:id="@+id/change2"
             style="@style/Control"
             android:layout_marginEnd="8dp"
+            android:stateListAnimator="@animator/player_action_press"
             android:text="@string/play_change" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tvproUpdate"
+            style="@style/Control"
+            android:layout_marginEnd="8dp"
+            android:stateListAnimator="@animator/player_action_press"
+            android:text="有新版本"
+            android:visibility="gone" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/fullscreen"

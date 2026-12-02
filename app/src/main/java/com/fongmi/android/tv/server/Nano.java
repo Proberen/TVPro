@@ -35,7 +35,7 @@ public class Nano extends NanoHTTPD {
     private List<Process> process;
 
     public Nano(int port) {
-        super(port);
+        super("127.0.0.1", port);
         addProcess();
     }
 

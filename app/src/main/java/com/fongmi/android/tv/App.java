@@ -21,12 +21,10 @@ import com.fongmi.android.tv.remote.RemoteAgent;
 import com.fongmi.android.tv.setting.ProxySetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.DanmakuSearchListFocusFixer;
-import com.fongmi.android.tv.utils.NsdDeviceDiscovery;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PreviousProcessExitLogger;
 import com.fongmi.hook.Hook;
 import com.github.catvod.crawler.DebugLogStore;
-import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.Init;
 import com.google.gson.Gson;
 
@@ -109,7 +107,11 @@ public class App extends Application implements Application.ActivityLifecycleCal
         ProxySetting.apply();
         DanmakuSearchListFocusFixer.start();
         registerActivityLifecycleCallbacks(this);
-        post(this::startBackgroundServices, 1200);
+        post(() -> {
+            Server.get().start();
+            PlaybackRemoteSyncer.start();
+            RemoteAgent.get().start();
+        }, 1200);
     }
 
     @Override
@@ -122,15 +124,6 @@ public class App extends Application implements Application.ActivityLifecycleCal
     public void onLowMemory() {
         if (!PlaybackRecoveryMonitor.isRecoveryProcess(this)) PlaybackMemoryMonitor.process().onLowMemory();
         super.onLowMemory();
-    }
-
-    private void startBackgroundServices() {
-        SpiderDebug.log("startup", "background services start cost=%sms", System.currentTimeMillis() - time);
-        Server.get().start();
-        PlaybackRemoteSyncer.start();
-        RemoteAgent.get().start();
-        NsdDeviceDiscovery.register();
-        SpiderDebug.log("startup", "background services ready cost=%sms", System.currentTimeMillis() - time);
     }
 
     @Override

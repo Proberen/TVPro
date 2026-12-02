@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_log_dialog_message">Open diagnostic logs on this TV.</string>
+    <string name="debug_log_open_browser">Open logs</string>
+    <string name="manage_page_dialog_message">Management is available on this TV. Keep this page open while working with files or settings.</string>
+</resources>

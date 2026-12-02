@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_log_dialog_message">在本機查看調試日誌。</string>
+    <string name="debug_log_open_browser">打開日誌</string>
+    <string name="manage_page_dialog_message">在電視上管理檔案和設定，操作時請保持頁面打開。</string>
+</resources>

@@ -51,6 +51,7 @@ import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.dialog.DiscMenuDialog;
 import com.fongmi.android.tv.ui.custom.CustomSeekView;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.crawler.SpiderDebug;
 import com.google.common.util.concurrent.ListenableFuture;
 
@@ -64,6 +65,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private boolean audioOnly;
     private boolean redirect;
     private boolean playbackExiting;
+    private boolean leavingTvPlayback;
+    private String resumeTvPlaybackTrace;
     private boolean nativeOutputPending;
     private boolean bound;
     private boolean stop;
@@ -891,6 +894,27 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             detachSurface();
             onReclaim();
         }
+        resumeTvPlayback();
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        leavingTvPlayback = Util.isLeanback();
+    }
+
+    private void resumeTvPlayback() {
+        leavingTvPlayback = false;
+        String trace = resumeTvPlaybackTrace;
+        resumeTvPlaybackTrace = null;
+        if (trace == null || mService == null || !isOwner() || !trace.equals(player().getPlaybackTraceId())) return;
+        Player current = player().getPlayer();
+        if (!current.getPlayWhenReady() && isResumable(current)) player().play();
+    }
+
+    private static boolean isResumable(Player current) {
+        int state = current.getPlaybackState();
+        return state == Player.STATE_READY || state == Player.STATE_BUFFERING;
     }
 
     @Override
@@ -902,6 +926,18 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     @Override
     protected void onStop() {
+        // Home is delivered as a user leave hint. External playback and sharing also set redirect.
+        boolean pauseForTvHome = leavingTvPlayback && mService != null && isOwner() && !isAudioOnly()
+                && !isRedirect() && !isFinishing() && !isPlaybackExiting() && !isChangingConfigurations()
+                && !isInPictureInPictureMode();
+        leavingTvPlayback = false;
+        if (pauseForTvHome) {
+            Player current = player().getPlayer();
+            if (current.getPlayWhenReady() && isResumable(current)) {
+                resumeTvPlaybackTrace = player().getPlaybackTraceId();
+                player().pause();
+            }
+        }
         if (mService != null) {
             mService.setPlaybackForeground(false);
             if (isOwner()) player().setDanmakuForeground(false);
@@ -909,7 +945,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         restoreExoOutputMode();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "activity stop backgroundOff=%s %s", PlayerSetting.isBackgroundOff(), lifecycleState());
         super.onStop();
-        if (isOwner() && !isAudioOnly() && PlayerSetting.isBackgroundOff() && mController != null) mController.pause();
+        if (!pauseForTvHome && isOwner() && !isAudioOnly() && PlayerSetting.isBackgroundOff() && mController != null) mController.pause();
     }
 
     @Override

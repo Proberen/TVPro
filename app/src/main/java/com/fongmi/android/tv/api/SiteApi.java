@@ -9,6 +9,8 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Class;
+import com.fongmi.android.tv.bean.Episode;
+import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
@@ -32,11 +34,138 @@ import java.util.Map;
 import java.util.Objects;
 
 import okhttp3.Call;
+import okhttp3.Headers;
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
 import okhttp3.Response;
 
 public class SiteApi {
 
     public static final String PUSH = "push_agent";
+    private record SharedMedia(String url, String title) {}
+    private static volatile SharedMedia sharedMedia;
+
+    public static void prepareSharedMedia(String url, String title) {
+        sharedMedia = new SharedMedia(url, title);
+    }
+
+    /** Discovery does not select the recent spider, start a player extractor, or mutate a Type 4 site. */
+    public static final class CatalogReader {
+        private final OkHttpClient client;
+        private final java.util.function.BiFunction<String, HttpUrl, Map<String, String>> mediaRules;
+        private final java.util.concurrent.ConcurrentMap<String, String> extensions = new java.util.concurrent.ConcurrentHashMap<>();
+
+        /** A null client is reserved for sites owned by the resident VOD configuration. */
+        public CatalogReader(OkHttpClient client) {
+            this(client, null);
+        }
+
+        public CatalogReader(OkHttpClient client, java.util.function.BiFunction<String, HttpUrl, Map<String, String>> mediaRules) {
+            this.client = client;
+            this.mediaRules = mediaRules;
+        }
+
+        public Map<String, String> directHeaders(Site site, String flag, HttpUrl media) {
+            if (mediaRules == null || site.getType() < 0 || site.getType() > 2 || !site.getPlayUrl().isEmpty()) return null;
+            Map<String, String> overrides = mediaRules.apply(flag, media);
+            if (overrides == null) return null;
+            Map<String, String> headers = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            headers.putAll(site.getHeader());
+            headers.putAll(overrides);
+            return headers;
+        }
+
+        public Result search(Site site, String title, String page) throws Exception {
+            if (isSpider(site)) {
+                Spider spider = residentSpider(site);
+                return parse(3, "1".equals(page) ? spider.searchContent(title, false) : spider.searchContent(title, false, page));
+            }
+            ArrayMap<String, String> params = new ArrayMap<>();
+            params.put("wd", title);
+            params.put("quick", "false");
+            params.put("extend", "");
+            if (!"1".equals(page)) params.put("pg", page);
+            return request(site, params);
+        }
+
+        public Result detail(Site site, String id) throws Exception {
+            Result result;
+            if (isSpider(site)) {
+                result = parse(3, residentSpider(site).detailContent(List.of(id)));
+            } else {
+                ArrayMap<String, String> params = new ArrayMap<>();
+                params.put("ac", ac(site.getType()));
+                params.put("ids", id);
+                result = request(site, params);
+            }
+            for (Vod item : result.getList()) item.setFlags();
+            return result;
+        }
+
+        public Result folder(Site site, String id, int page) throws Exception {
+            if (isSpider(site)) return parse(3, residentSpider(site).categoryContent(id, Integer.toString(page), true, new HashMap<>()));
+            ArrayMap<String, String> params = new ArrayMap<>();
+            params.put("ac", ac(site.getType()));
+            params.put("t", id);
+            params.put("pg", Integer.toString(page));
+            if (site.getType() == 4) params.put("ext", Util.base64("{}", Util.URL_SAFE));
+            return request(site, params);
+        }
+
+        private Spider residentSpider(Site site) throws IOException {
+            if (client != null) throw new IOException("该站点需要在所属插件中查询");
+            return site.spider();
+        }
+
+        private Result request(Site site, ArrayMap<String, String> params) throws Exception {
+            OkHttpClient transport = client == null ? OkHttp.client(6500) : client;
+            String ext = site.getExt();
+            if (site.getType() == 4 && HttpUrl.parse(ext) != null) {
+                String key = site.getKey() + "\n" + ext;
+                String resolved = extensions.get(key);
+                if (resolved == null) {
+                    // Native fetchExt rewrites Site.ext and uses the process-wide client. Keep both local here.
+                    HttpUrl api = HttpUrl.parse(site.getApi());
+                    HttpUrl remote = HttpUrl.parse(ext);
+                    Map<String, String> headers = api != null && remote != null && api.host().equals(remote.host())
+                            ? site.getHeader() : java.util.Collections.emptyMap();
+                    try (Response response = OkHttp.newCall(transport, ext, headers).execute()) {
+                        resolved = body(response);
+                    }
+                    if (!resolved.isEmpty()) extensions.put(key, resolved);
+                }
+                ext = resolved;
+            }
+            if (!ext.isEmpty()) params.put("extend", ext);
+            HttpUrl api = HttpUrl.parse(site.getApi());
+            if (api == null) throw new IOException("站点地址无效");
+            Request.Builder request = new Request.Builder().headers(Headers.of(site.getHeader()));
+            if (ext.length() > 1000) request.url(api).post(OkHttp.toBody(params));
+            else {
+                HttpUrl.Builder url = api.newBuilder();
+                params.forEach(url::addQueryParameter);
+                request.url(url.build());
+            }
+            try (Response response = transport.newCall(request.build()).execute()) {
+                return parse(site.getType(), body(response));
+            }
+        }
+
+        private static String body(Response response) throws IOException {
+            if (!response.isSuccessful() || response.body() == null) throw new IOException("站点返回 HTTP " + response.code());
+            return response.body().string();
+        }
+
+        private static Result parse(int type, String raw) throws Exception {
+            // The UI must distinguish a real empty list from a login page or malformed payload.
+            if (raw == null || raw.trim().isEmpty()) throw new IOException("站点未返回有效数据");
+            if (type == 0) return new org.simpleframework.xml.core.Persister().read(Result.class, raw, false).trans();
+            com.google.gson.JsonObject json = com.github.catvod.utils.Json.parse(raw).getAsJsonObject();
+            if (!json.has("list") && !json.has("msg")) throw new IOException("站点未返回影片列表");
+            return App.gson().fromJson(json, Result.class).trans();
+        }
+    }
 
     public static String call(@NonNull Site site, @NonNull ArrayMap<String, String> params) throws IOException {
         if (!site.getExt().isEmpty()) params.put("extend", site.getExt());
@@ -115,7 +244,16 @@ public class SiteApi {
         SpiderDebug.log("detail", "key=%s,id=%s", key, id);
         if (WebHomeInlineVodStore.KEY.equals(key)) return WebHomeInlineVodStore.detail(id);
         Site site = VodConfig.get().getSite(key);
-        if (site.isEmpty() && PUSH.equals(key)) {
+        SharedMedia shared = sharedMedia;
+        if (PUSH.equals(key) && shared != null && shared.url.equals(id)) {
+            Vod vod = new Vod();
+            vod.setId(id);
+            vod.setName(shared.title);
+            Flag flag = Flag.create(ResUtil.getString(R.string.push));
+            flag.getEpisodes().add(Episode.create("01", id));
+            vod.setFlags(new ArrayList<>(List.of(flag)));
+            return Result.vod(vod);
+        } else if (site.isEmpty() && PUSH.equals(key)) {
             Vod vod = new Vod();
             vod.setId(id);
             vod.setName(id);
@@ -153,7 +291,16 @@ public class SiteApi {
         Source.get().stop();
         if (WebHomeInlineVodStore.KEY.equals(key)) return WebHomeInlineVodStore.player(flag, id);
         Site site = VodConfig.get().getSite(key);
-        if (site.getType() == 3) {
+        SharedMedia shared = sharedMedia;
+        if (PUSH.equals(key) && (site.isEmpty() || (shared != null && shared.url.equals(id)))) {
+            Result result = new Result();
+            result.setUrl(id);
+            result.setParse(0);
+            result.setFlag(flag);
+            result.setUrl(Source.get().fetch(result, playerType));
+            SpiderDebug.log("player", result.toString());
+            return result;
+        } else if (site.getType() == 3) {
             String playerContent = site.recent().spider().playerContent(flag, id, VodConfig.get().getFlags());
             SpiderDebug.log("player", playerContent);
             Result result = Result.fromJson(playerContent);
@@ -172,14 +319,6 @@ public class SiteApi {
             if (result.getFlag().isEmpty()) result.setFlag(flag);
             result.setUrl(Source.get().fetch(result, playerType));
             result.setHeader(site.getHeader());
-            return result;
-        } else if (site.isEmpty() && "push_agent".equals(key)) {
-            Result result = new Result();
-            result.setUrl(id);
-            result.setParse(0);
-            result.setFlag(flag);
-            result.setUrl(Source.get().fetch(result, playerType));
-            SpiderDebug.log("player", result.toString());
             return result;
         } else {
             Result result = new Result();

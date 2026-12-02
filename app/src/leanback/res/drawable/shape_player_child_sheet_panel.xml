@@ -1,10 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <gradient
-        android:angle="315"
-        android:centerColor="#D6282955"
-        android:endColor="#CC303463"
-        android:startColor="#E62F315E" />
+    <solid android:color="@color/guanying_surface_overlay" />
 
     <corners
         android:topLeftRadius="22dp"
@@ -12,5 +8,5 @@
 
     <stroke
         android:width="1dp"
-        android:color="#66FFFFFF" />
+        android:color="@color/guanying_outline" />
 </shape>

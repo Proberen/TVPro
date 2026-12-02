@@ -2,6 +2,7 @@ package com.fongmi.android.tv.ui.activity;
 
 import android.annotation.SuppressLint;
 import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
@@ -14,6 +15,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -48,11 +50,15 @@ import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.fragment.app.FragmentActivity;
 import androidx.leanback.widget.OnChildViewHolderSelectedListener;
 import androidx.leanback.widget.VerticalGridView;
+import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.mpvplayer.MpvPlayer;
 import androidx.media3.ui.PlayerView;
@@ -84,6 +90,10 @@ import com.fongmi.android.tv.databinding.ActivityVideoBinding;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
+import com.fongmi.android.tv.guanying.GuanyingActivity;
+import com.fongmi.android.tv.guanying.PlaybackQuality;
+import com.fongmi.android.tv.guanying.DirectPlayback;
+import com.fongmi.android.tv.guanying.LibraryEpisodes;
 import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.model.SearchProgress;
@@ -151,6 +161,7 @@ import com.fongmi.android.tv.utils.Traffic;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.bassaer.library.MDColor;
+import com.google.common.util.concurrent.MoreExecutors;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -168,9 +179,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Executor;
 
 public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.Listener, TrackDialog.Listener, ControlDialog.Listener, ArrayAdapter.OnClickListener, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, CastDialog.Listener, Clock.Callback {
 
+    private static final String SHELF_CONFIG = "guanying.config";
+    private static final String SHELF_EPISODE = "guanying.episode";
+    private static final String SHELF_DIRECT = "guanying.direct";
+    private volatile DirectPlayback mDirectPlayback;
+    private static final String SHELF_HAS_STARTED = "guanying.started";
+    private static final Executor SHELF_HISTORY_WRITER = MoreExecutors.newSequentialExecutor(Task.executor());
     private static final long LYRICS_OFFSET_MIN_MS = -5000L;
     private static final long LYRICS_OFFSET_MAX_MS = 5000L;
     private static final long LYRICS_OFFSET_STEP_MS = 500L;
@@ -294,6 +312,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private long detailStartTime;
     private long playerStartTime;
     private long mInitialPlaybackPosition = C.TIME_UNSET;
+    private long mSelectedPosition = -1;
+    private AlertDialog mPlaybackErrorDialog;
     private boolean pendingLutImport;
     private boolean playerKernelSwitchRefreshing;
     private MpvPlayer mDiscMenuPlayer;
@@ -409,6 +429,29 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     public static void start(Activity activity, String key, String id, String name, String pic, String mark, boolean collect, boolean cast, String wallPic, String content) {
+        launch(activity, key, id, name, pic, mark, collect, cast, wallPic, content, null);
+    }
+
+    public static void startEpisode(Activity activity, String key, String id, String name, String pic, int cid, String flag, String episode, String url) {
+        startEpisode(activity, key, id, name, pic, cid, flag, episode, url, -1);
+    }
+
+    public static void startEpisode(Activity activity, String key, String id, String name, String pic, int cid, String flag, String episode, String url, long positionMs) {
+        startEpisode(activity, key, id, name, pic, cid, flag, episode, url, positionMs, null);
+    }
+
+    public static void startEpisode(Activity activity, String key, String id, String name, String pic, int cid, String flag, String episode, String url, long positionMs, String directToken) {
+        Bundle selection = new Bundle();
+        selection.putInt("cid", cid);
+        if (directToken != null) selection.putString(SHELF_DIRECT, directToken);
+        selection.putString("flag", flag);
+        selection.putString("name", episode);
+        selection.putString("episodeHash", LibraryEpisodes.fingerprint(url));
+        selection.putLong("positionMs", positionMs);
+        launch(activity, key, id, name, pic, null, false, false, null, null, selection);
+    }
+
+    private static void launch(Activity activity, String key, String id, String name, String pic, String mark, boolean collect, boolean cast, String wallPic, String content, Bundle selection) {
         long launch = System.currentTimeMillis();
         SpiderDebug.log("video-flow", "launch request key=%s id=%s name=%s collect=%s cast=%s", key, id, name, collect, cast);
         ImgUtil.preload(activity, pic);
@@ -424,12 +467,36 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         intent.putExtra("content", content);
         intent.putExtra("key", key);
         intent.putExtra("id", id);
-        activity.startActivity(intent);
+        if (selection != null) {
+            intent.putExtra(SHELF_CONFIG, selection.getInt("cid"));
+            if (selection.containsKey(SHELF_DIRECT)) intent.putExtra(SHELF_DIRECT, selection.getString(SHELF_DIRECT));
+            intent.putExtra(SHELF_EPISODE, selection);
+        }
+        if (selection != null && activity instanceof GuanyingActivity catalog && !SiteApi.PUSH.equals(key))
+            catalog.startCatalogPlayer(intent, selection.getInt("cid"));
+        else activity.startActivity(intent);
         SpiderDebug.log("video-flow", "launch dispatched cost=%dms key=%s id=%s", System.currentTimeMillis() - launch, key, id);
     }
 
     private boolean isCast() {
         return getIntent().getBooleanExtra("cast", false);
+    }
+
+    private boolean isLibraryPlayback() {
+        return getIntent().hasExtra(SHELF_CONFIG);
+    }
+
+    private boolean isDirectPlayback() {
+        return getIntent().hasExtra(SHELF_DIRECT);
+    }
+
+    private int playbackCid() {
+        return isDirectPlayback() ? getIntent().getIntExtra(SHELF_CONFIG, -1) : VodConfig.getCid();
+    }
+
+    @Override
+    protected boolean customWall() {
+        return !isLibraryPlayback() && super.customWall();
     }
 
     private String getName() {
@@ -461,10 +528,11 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private String getHistoryKey() {
-        return getKey().concat(AppDatabase.SYMBOL).concat(getId()).concat(AppDatabase.SYMBOL) + VodConfig.getCid();
+        return getKey().concat(AppDatabase.SYMBOL).concat(getId()).concat(AppDatabase.SYMBOL) + playbackCid();
     }
 
     private Site getSite() {
+        if (isDirectPlayback()) return Site.get(getKey(), mDirectPlayback == null ? getKey() : mDirectPlayback.siteName());
         return VodConfig.get().getSite(getKey());
     }
 
@@ -572,7 +640,15 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         String oldId = getId();
         super.onNewIntent(intent);
         String id = Objects.toString(intent.getStringExtra("id"), "");
-        if (TextUtils.isEmpty(id) || id.equals(oldId)) return;
+        if (id.isEmpty()) return;
+        if (isLibraryPlayback() || intent.hasExtra(SHELF_CONFIG)) {
+            saveHistory();
+            getViewModelStore().clear();
+            setIntent(intent);
+            recreate();
+            return;
+        }
+        if (id.equals(oldId)) return;
         saveHistory();
         getIntent().putExtras(intent);
         checkId();
@@ -580,9 +656,12 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     @Override
     protected void initView(Bundle savedInstanceState) {
+        if (isLibraryPlayback() && savedInstanceState != null && savedInstanceState.getBoolean(SHELF_HAS_STARTED)) {
+            getIntent().removeExtra(SHELF_EPISODE);
+        }
         long start = System.currentTimeMillis();
         SpiderDebug.log("video-flow", "initView start sinceLaunch=%dms key=%s id=%s", getLaunchCost(start), getKey(), getId());
-        if (!isCast() && hasInitialPreview()) showInitialPreview();
+        if (!isLibraryPlayback() && !isCast() && hasInitialPreview()) showInitialPreview();
         super.initView(savedInstanceState);
         SpiderDebug.log("video-flow", "initView after playback cost=%dms", System.currentTimeMillis() - start);
         disableLeanbackDesktopLyrics();
@@ -604,7 +683,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mApplyAudioBackgroundRunnable = this::applyAudioBackground;
         mHideAudioFocusRunnable = this::hideAudioStageFocusHighlight;
         SpiderDebug.log("video-flow", "initView state ready cost=%dms", System.currentTimeMillis() - start);
-        if (shouldUseImmersiveAudio()) showInitialAudioStage();
+        if (!isLibraryPlayback() && shouldUseImmersiveAudio()) showInitialAudioStage();
         checkCast();
         SpiderDebug.log("video-flow", "initView preview ready cost=%dms", System.currentTimeMillis() - start);
         setRecyclerView();
@@ -656,7 +735,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT);
         params.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         params.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
-        ((ViewGroup) mBinding.getRoot()).addView(mBinding.audioStage, params);
+        mBinding.progressLayout.addOverlayView(mBinding.audioStage, params);
         mBinding.audioStage.bringToFront();
     }
 
@@ -706,6 +785,11 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mBinding.control.action.ending.setOnClickListener(view -> onEnding());
         mBinding.control.action.repeat.setOnClickListener(view -> onRepeat());
         mBinding.control.action.change2.setOnClickListener(view -> onChange());
+        mBinding.control.action.tvproUpdate.setOnClickListener(view -> {
+            App.removeCallbacks(mR1);
+            mDialogReturnFocus = view;
+            GuanyingActivity.showReleasePanel(this, false);
+        });
         mBinding.control.action.fullscreen.setOnClickListener(view -> onFullscreen());
         mBinding.control.action.danmaku.setOnClickListener(view -> onDanmaku());
         mBinding.control.action.cast.setOnClickListener(view -> onCast());
@@ -983,7 +1067,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private void applyActionButtonVisibility() {
         if (mActionButtons != null) PlayerButtonSetting.applyVisibility(mActionButtons);
         updateCustomButtonVisibility();
-        mBinding.control.action.cast.setVisibility(isFullscreen() ? View.GONE : View.VISIBLE);
+        mBinding.control.action.cast.setVisibility(!isFullscreen() || isLibraryPlayback() ? View.VISIBLE : View.GONE);
         updateImmersiveAudioAction();
         updatePanDiagnosticAction();
         updateDiscMenuAction();
@@ -1062,7 +1146,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void checkCast() {
-        if (isCast() && !isFullscreen()) enterFullscreen();
+        if (isLibraryPlayback()) mBinding.progressLayout.showProgress();
+        else if (isCast() && !isFullscreen()) enterFullscreen();
         else if (mAudioStageVisible) mBinding.progressLayout.showContent();
         else if (hasInitialPreview()) showInitialPreview();
         else mBinding.progressLayout.showProgress();
@@ -1080,10 +1165,22 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         detailStartTime = System.currentTimeMillis();
         detailHealthRecorded = false;
         SpiderDebug.log("video-flow", "detail start key=%s id=%s name=%s", getKey(), getId(), getName());
-        mViewModel.detailContent(getKey(), getId());
+        if (isDirectPlayback()) {
+            String token = getIntent().getStringExtra(SHELF_DIRECT), site = getKey(), id = getId();
+            int cid = playbackCid();
+            mViewModel.detailContent(() -> {
+                DirectPlayback binding = DirectPlayback.load(token, cid, site, id);
+                mDirectPlayback = binding;
+                return binding.detail();
+            });
+        } else mViewModel.detailContent(getKey(), getId());
     }
 
     private void getDetail(Vod item) {
+        if (isDirectPlayback()) {
+            showLibraryError("请返回影片详情选择其他播放线路。");
+            return;
+        }
         revealManualSearch = false;
         if (!isAutoMode()) mViewModel.stopSearch();
         saveHistory();
@@ -1110,13 +1207,22 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             SpiderDebug.log("video-flow", "detail pending service key=%s id=%s", getKey(), getId());
             return;
         }
+        if (result.getList().isEmpty() && isFromCollect()) {
+            mBinding.progressLayout.showContent();
+            mBinding.name.setText(getName());
+            showError(result.hasMsg() ? result.getMsg() : getString(R.string.error_detail));
+            mBinding.video.requestFocus();
+            return;
+        }
         if (result.getList().isEmpty()) setEmpty(result.hasMsg());
         else setDetail(result.getVod());
         Notify.show(result.getMsg());
     }
 
     private void setEmpty(boolean finish) {
-        if (isFromCollect() || finish) {
+        if (getIntent().hasExtra(SHELF_EPISODE) || isDirectPlayback()) {
+            showLibraryError("原片源未返回所选剧集。");
+        } else if (isFromCollect() || finish) {
             finish();
         } else if (getName().isEmpty()) {
             showEmpty();
@@ -1128,6 +1234,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void showEmpty() {
+        if (mAudioStageVisible) setAudioStageVisible(false);
         mBinding.progressLayout.showEmpty();
     }
 
@@ -1140,10 +1247,12 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mFlagAdapter.addAll(item.getFlags());
         mBinding.video.requestFocus();
         App.removeCallbacks(mR4);
-        checkHistory(item);
+        if (!checkHistory(item)) return;
         checkFlag(item);
+        if (isLibraryPlayback() && !isFullscreen()) enterFullscreen();
         checkKeepImg();
         setText(item);
+        if (isLibraryPlayback()) setVideoDetailsVisible(false);
         updateKeep();
     }
 
@@ -1199,7 +1308,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (shouldUseImmersiveAudio()) setAudioStageVisible(true);
         SpiderDebug.log("video-flow", "player audio stage cost=%dms visible=%s", System.currentTimeMillis() - step, isMusicLike());
         step = System.currentTimeMillis();
-        mViewModel.playerContent(getKey(), playFlag, episode.getUrl());
+        if (isDirectPlayback()) {
+            DirectPlayback binding = mDirectPlayback;
+            mViewModel.playerContent(() -> binding.player(playFlag, episode.getUrl()));
+        } else mViewModel.playerContent(getKey(), playFlag, episode.getUrl());
         SpiderDebug.log("video-flow", "player content request dispatch cost=%dms", System.currentTimeMillis() - step);
         mBinding.widget.title.setSelected(true);
         updateHistory(episode);
@@ -1215,7 +1327,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             return;
         }
         mQualityAdapter.addAll(result);
-        setUseParse(result.shouldUseParse());
+        setUseParse(!isDirectPlayback() && result.shouldUseParse());
         setQualityVisible(result.getUrl().isMulti());
         result.getUrl().set(mQualityAdapter.getPosition());
         if (result.hasArtwork() && !shouldKeepPushArtwork()) setArtwork(result.getArtwork());
@@ -1225,7 +1337,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             setPlaybackLyrics(result.getDesc());
         }
         applyAudioQueueMetadata(getPlaybackEpisode());
-        if (result.hasPosition()) mHistory.setPosition(result.getPosition());
+        if (mSelectedPosition >= 0) {
+            mHistory.setPosition(mSelectedPosition);
+            mSelectedPosition = -1;
+        } else if (result.hasPosition()) mHistory.setPosition(result.getPosition());
         mBinding.control.parse.setVisibility(isUseParse() ? View.VISIBLE : View.GONE);
         List<Danmaku> siteDanmakus = result.getDanmaku();
         mInitialPlaybackPosition = resolveInitialPlaybackPosition();
@@ -1237,7 +1352,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void recordDetailHealth(Result result, long cost) {
-        if (detailHealthRecorded) return;
+        if (detailHealthRecorded || isDirectPlayback()) return;
         detailHealthRecorded = true;
         boolean success = result != null && !result.getList().isEmpty();
         String error = result == null ? "" : result.hasMsg() ? result.getMsg() : success ? "" : "empty";
@@ -1250,7 +1365,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void recordPlayHealth(boolean success, String error) {
-        if (playHealthRecorded) return;
+        if (playHealthRecorded || isDirectPlayback()) return;
         playHealthRecorded = true;
         SiteHealthStore.recordPlay(TextUtils.isEmpty(playHealthKey) ? getKey() : playHealthKey, success, error);
     }
@@ -1776,7 +1891,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void onKeep() {
-        Keep keep = Keep.find(getHistoryKey());
+        Keep keep = Keep.find(playbackCid(), getHistoryKey());
         Notify.show(keep != null ? R.string.keep_del : R.string.keep_add);
         if (keep != null) keep.delete();
         else createKeep();
@@ -1906,6 +2021,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void searchAudioQueue(String keyword) {
+        if (isDirectPlayback()) {
+            setAudioQueueStatus("请返回影片详情选择其他片源");
+            return;
+        }
         int seq = ++mAudioQueueSearchSeq;
         setAudioQueueStatus(getString(R.string.search_loading));
         if (mAudioQueueSearchList != null) mAudioQueueSearchList.removeAllViews();
@@ -1947,7 +2066,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void addAudioQueueVod(Vod item) {
-        if (item == null || TextUtils.isEmpty(item.getId())) return;
+        if (isDirectPlayback() || item == null || TextUtils.isEmpty(item.getId())) return;
         int seq = ++mAudioQueueSearchSeq;
         setAudioQueueStatus(getString(R.string.player_audio_playlist_adding, item.getName()));
         Task.execute(() -> {
@@ -2471,7 +2590,23 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void onChange() {
-        checkSearch(true);
+        if (isLibraryPlayback() && !SiteApi.PUSH.equals(getKey())) {
+            if (!isPlaybackExiting() && !showKaraokeResultIfNeeded(this::returnForSourceChange)) returnForSourceChange();
+        }
+        else checkSearch(true);
+    }
+
+    private void returnForSourceChange() {
+        Bundle initial = getIntent().getBundleExtra(SHELF_EPISODE);
+        Flag flag = mFlagAdapter.getItemCount() > 0 ? getFlag() : null;
+        Episode episode = getEpisode();
+        String name = initial != null ? initial.getString("name", "") : episode.getName();
+        String route = initial != null ? initial.getString("flag", "") : flag != null ? flag.getFlag() : "";
+        String hash = initial != null ? initial.getString("episodeHash", "") : LibraryEpisodes.fingerprint(episode.getUrl());
+        Intent result = GuanyingActivity.sourceChangeResult(getIntent(), getKey(), getId(), route, name, hash,
+                flag != null && flag.getEpisodes() != null && flag.getEpisodes().size() == 1);
+        if (result != null) setResult(RESULT_OK, result);
+        finishVideoPlaybackNow();
     }
 
     private void onFullscreen() {
@@ -2482,9 +2617,14 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void onEpisodes() {
-        if (mFlagAdapter.getItemCount() == 0 || mEpisodeAdapter.getItemCount() < 2) return;
-        hideControl();
-        EpisodeListDialog.create().flags(mFlagAdapter.getItems()).show(this);
+        if (service() == null || mFlagAdapter.getItemCount() == 0 || mEpisodeAdapter.getItemCount() < 2) return;
+        Episode current = getEpisode();
+        View button = mBinding.control.action.episodes;
+        EpisodeListDialog picker = EpisodeListDialog.create().flags(mFlagAdapter.getItems()).dismissListener(dialog -> {
+            if (!isFinishing() && service() != null && getLifecycle().getCurrentState() == Lifecycle.State.RESUMED
+                    && current == getEpisode() && isVisible(button)) showControl(button);
+        });
+        if (picker.show(this)) hideControl();
     }
 
     private void onRepeat() {
@@ -3371,7 +3511,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         SpiderDebug.log("video-flow", "switch player refresh start type=%d key=%s flag=%s episode=%s", nextType, key, flag, episode);
         Task.execute(() -> {
             try {
-                Result result = SiteApi.playerContent(key, flag, episode, nextType);
+                Result result = isDirectPlayback() ? mDirectPlayback.player(flag, episode) : SiteApi.playerContent(key, flag, episode, nextType);
                 App.post(() -> switchPlayerKernelWithResult(nextType, result, position, speed, repeat, metadata));
             } catch (Throwable e) {
                 App.post(() -> {
@@ -3492,11 +3632,19 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         }
         showTopInfo();
         setPlayParamsState();
-        mBinding.control.getRoot().setVisibility(View.VISIBLE);
+        View control = mBinding.control.getRoot();
+        boolean opening = !isVisible(control);
+        if (opening) mBinding.control.action.tvproUpdate.setVisibility(GuanyingActivity.hasAvailableUpdate(this) ? View.VISIBLE : View.GONE);
+        control.setVisibility(View.VISIBLE);
         updateCustomButtonVisibility();
         if (mOsd != null) mOsd.setControlsVisible(true);
         view.requestFocus();
         setR1Callback();
+        if (opening && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled())) {
+            ObjectAnimator reveal = ObjectAnimator.ofFloat(control, View.TRANSLATION_Y, ResUtil.dp2px(4), 0f);
+            reveal.setAutoCancel(true);
+            reveal.setDuration(90).start();
+        }
     }
 
     private void hideControl() {
@@ -3650,12 +3798,25 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         }
     }
 
-    private void checkHistory(Vod item) {
-        mHistory = History.find(getHistoryKey());
-        mHistory = mHistory == null ? createHistory(item) : mHistory;
+    private boolean checkHistory(Vod item) {
+        mHistory = AppDatabase.get().getHistoryDao().find(playbackCid(), getHistoryKey());
+        boolean hasHistory = mHistory != null;
+        if (!hasHistory) mHistory = createHistory(item);
+        Bundle selection = getIntent().getBundleExtra(SHELF_EPISODE);
+        if (selection != null) {
+            if (getIntent().getIntExtra(SHELF_CONFIG, -1) != playbackCid() || !selectInitialEpisode(item, selection, hasHistory)) {
+                mHistory = null;
+                showLibraryError("片源或剧集已变更，请返回详情重新选择。");
+                return false;
+            }
+            getIntent().removeExtra(SHELF_EPISODE);
+        }
         if (!TextUtils.isEmpty(getWallPic())) mHistory.setWallPic(getWallPic());
         if (!TextUtils.isEmpty(getMark())) mHistory.setVodRemarks(getMark());
-        if (Setting.isIncognito() && mHistory.getKey().equals(getHistoryKey())) mHistory.delete();
+        if (Setting.isIncognito() && mHistory.getKey().equals(getHistoryKey())) {
+            AppDatabase.get().getHistoryDao().delete(mHistory.getCid(), mHistory.getKey());
+            AppDatabase.get().getTrackDao().delete(mHistory.getKey());
+        }
         mBinding.control.action.opening.setText(mHistory.getOpening() <= 0 ? getString(R.string.play_op) : Util.timeMs(mHistory.getOpening()));
         mBinding.control.action.ending.setText(mHistory.getEnding() <= 0 ? getString(R.string.play_ed) : Util.timeMs(mHistory.getEnding()));
         mBinding.control.action.speed.setText(player().setSpeed(PlayerSetting.getDefaultSpeed()));
@@ -3665,6 +3826,24 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         setArtwork(getInitialArtwork(item));
         setScale(getScale());
         setPartAdapter();
+        return true;
+    }
+
+    private boolean selectInitialEpisode(Vod item, Bundle selection, boolean hasHistory) {
+        for (Flag flag : item.getFlags()) {
+            if (!flag.getFlag().equals(selection.getString("flag"))) continue;
+            Episode target = LibraryEpisodes.find(flag.getEpisodes(), selection.getString("name"), selection.getString("episodeHash"));
+            if (target == null) continue;
+            Episode previous = hasHistory ? LibraryEpisodes.find(flag.getEpisodes(), mHistory.getVodRemarks(), LibraryEpisodes.fingerprint(mHistory.getEpisodeUrl())) : null;
+            if (previous != target || LibraryEpisodes.complete(mHistory)) mHistory.resetPlaybackPosition();
+            mSelectedPosition = selection.getLong("positionMs", -1);
+            if (mSelectedPosition >= 0) mHistory.setPosition(mSelectedPosition);
+            mHistory.setVodFlag(flag.getFlag());
+            mHistory.setVodRemarks(target.getName());
+            mHistory.setEpisodeUrl(target.getUrl());
+            return true;
+        }
+        return false;
     }
 
     private boolean shouldKeepPushArtwork() {
@@ -3705,11 +3884,11 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private History createHistory(Vod item) {
         History history = new History();
         history.setKey(getHistoryKey());
-        history.setCid(VodConfig.getCid());
+        history.setCid(playbackCid());
         history.setVodName(item.getName());
         history.setVodPic(getInitialArtwork(item));
         history.setWallPic(getWallPic());
-        history.findEpisode(item.getFlags());
+        if (!getIntent().hasExtra(SHELF_EPISODE)) history.findEpisode(item.getFlags());
         return history;
     }
 
@@ -3726,8 +3905,9 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (exit && service() != null) PlaybackEventCollector.get().onStop(player());
         if (!canSavePlaybackHistory(mHistory)) return;
         History history = mHistory.copy();
-        Task.execute(() -> {
-            if (history.getDuration() > 0) history.merge().save();
+        boolean mergeByTitle = !getIntent().hasExtra(SHELF_CONFIG);
+        persistHistory(() -> {
+            if (mergeByTitle && history.getDuration() > 0) history.merge().save();
             else history.save();
             if (exit) RefreshEvent.history();
         });
@@ -3736,12 +3916,20 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private void syncHistory() {
         if (mHistory == null || Setting.isIncognito()) return;
         History history = mHistory.copy();
-        Task.execute(history::save);
+        persistHistory(history::save);
+    }
+
+    private void persistHistory(Runnable write) {
+        if (getIntent().hasExtra(SHELF_CONFIG)) SHELF_HISTORY_WRITER.execute(write);
+        else Task.execute(write);
     }
 
     private void updateHistory(Episode item) {
         boolean sameEpisode = item.matchesName(mHistory.getEpisode());
+        if (getIntent().hasExtra(SHELF_CONFIG))
+            sameEpisode = LibraryEpisodes.find(getFlag().getEpisodes(), mHistory.getVodRemarks(), LibraryEpisodes.fingerprint(mHistory.getEpisodeUrl())) == item;
         boolean sameFlag = TextUtils.equals(mHistory.getVodFlag(), getFlag().getFlag());
+        if (!sameEpisode || !sameFlag) mSelectedPosition = -1;
         if ((!sameEpisode || !sameFlag) && service() != null) {
             updatePlaybackHistoryPosition();
             PlaybackEventCollector.get().onStop(player());
@@ -3755,7 +3943,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void checkKeepImg() {
-        boolean kept = Keep.find(getHistoryKey()) != null;
+        boolean kept = Keep.find(playbackCid(), getHistoryKey()) != null;
         mBinding.keep.setCompoundDrawablesWithIntrinsicBounds(kept ? R.drawable.ic_detail_keep_on : R.drawable.ic_detail_keep_off, 0, 0, 0);
         mBinding.audioKeepAction.setSelected(kept);
         mBinding.audioKeepAction.setCompoundDrawablesWithIntrinsicBounds(0, kept ? R.drawable.ic_detail_keep_on : R.drawable.ic_detail_keep_off, 0, 0);
@@ -3764,7 +3952,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private void createKeep() {
         Keep keep = new Keep();
         keep.setKey(getHistoryKey());
-        keep.setCid(VodConfig.getCid());
+        keep.setCid(playbackCid());
         keep.setVodPic(mHistory.getVodPic());
         keep.setVodName(mHistory.getVodName());
         keep.setSiteName(getSite().getName());
@@ -3773,7 +3961,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void updateKeep() {
-        Keep keep = Keep.find(getHistoryKey());
+        Keep keep = Keep.find(playbackCid(), getHistoryKey());
         if (keep != null) {
             keep.setVodName(mHistory.getVodName());
             keep.setVodPic(mHistory.getVodPic());
@@ -3782,6 +3970,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void updateVod(Vod item) {
+        if (isDirectPlayback()) return;
         boolean id = !item.getId().isEmpty();
         boolean pic = !item.getPic().isEmpty();
         boolean name = !item.getName().isEmpty();
@@ -3855,9 +4044,33 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     @Override
     protected void onTracksChanged() {
+        if (hasUnsupportedLibraryVideo()) {
+            // A reset calls the player again. Recheck the active item after the track callback has returned.
+            var media = player().getCurrentMediaItem();
+            App.post(() -> {
+                if (hasUnsupportedLibraryVideo() && Objects.equals(media, player().getCurrentMediaItem())
+                        && (mPlaybackErrorDialog == null || !mPlaybackErrorDialog.isShowing()))
+                    onError("当前设备无法播放这条线路的视频格式，请返回详情选择其他线路或清晰度。");
+            });
+            return;
+        }
         refreshLyrics();
         setTrackVisible();
         mClock.setCallback(this);
+    }
+
+    private boolean hasUnsupportedLibraryVideo() {
+        if (!isLibraryPlayback() || isFinishing() || isDestroyed() || service() == null || !isOwner() || !player().isExo()) return false;
+        Tracks tracks = player().getCurrentTracks();
+        if (!tracks.containsType(C.TRACK_TYPE_VIDEO) || tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)
+                || tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)) return false;
+        TrackSelectionParameters selection = player().getPlayer().getTrackSelectionParameters();
+        if (selection.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO)) return false;
+        for (Tracks.Group group : tracks.getGroups()) {
+            TrackSelectionOverride override = selection.overrides.get(group.getMediaTrackGroup());
+            if (group.getType() == C.TRACK_TYPE_VIDEO && override != null && override.trackIndices.isEmpty()) return false;
+        }
+        return true;
     }
 
     private void refreshLyrics() {
@@ -3943,7 +4156,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mBinding.lyrics.setSuppressed(visible || !immersiveEnabled);
         mBinding.audioLyrics.setSuppressed(!visible);
         syncKaraokeStageVisibility();
-        setVideoDetailsVisible(!visible);
+        setVideoDetailsVisible(!visible && !isLibraryPlayback());
     }
 
     private void showInitialAudioStage() {
@@ -5461,6 +5674,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     @Override
     protected void onError(String msg) {
         recordPlayHealth(false, msg);
+        if (isLibraryPlayback() && isOwner()) saveHistory();
         Track.delete(player().getKey());
         mClock.setCallback(null);
         clearLyrics();
@@ -5469,7 +5683,23 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         player().reset();
         player().stop();
         showError(msg);
-        startFlow();
+        if (isLibraryPlayback()) showLibraryError(msg);
+        else startFlow();
+    }
+
+    private void showLibraryError(String reason) {
+        if (isFinishing() || isDestroyed() || (mPlaybackErrorDialog != null && mPlaybackErrorDialog.isShowing())) return;
+        boolean shared = SiteApi.PUSH.equals(getKey());
+        mPlaybackErrorDialog = new MaterialAlertDialogBuilder(this)
+                .setTitle("这条线路播放失败")
+                .setMessage(reason)
+                .setPositiveButton(shared ? "返回" : "返回详情选其他线路", (dialog, button) -> {
+                    if (shared) finishVideoPlaybackNow(); else returnForSourceChange();
+                })
+                .setNegativeButton("重试当前线路", (dialog, button) -> {
+                    if (mHistory == null || mEpisodeAdapter.getItemCount() == 0) getDetail();
+                    else onRefresh();
+                }).show();
     }
 
     @Override
@@ -5502,6 +5732,15 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
                 player().reset();
                 break;
             case Player.STATE_ENDED:
+                if (getIntent().hasExtra(SHELF_CONFIG) && mHistory != null && isOwner() && !hasDiscNavigationTimeline()) {
+                    long duration = player().getDuration();
+                    if (duration > 0) {
+                        mHistory.setDuration(duration);
+                        mHistory.setPosition(duration);
+                        mHistory.setCreateTime(System.currentTimeMillis());
+                        syncHistory();
+                    }
+                }
                 checkEnded(true);
                 break;
         }
@@ -5512,6 +5751,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         syncKaraokePosition();
         checkAudioPlayImg(isPlaying);
         if (isPlaying) {
+            if (isLibraryPlayback() && service() != null) recordLibrarySize(player().getPlayer().getVideoSize());
             hideCenter();
         } else if (isPaused()) {
             if (isFullscreen()) showInfo();
@@ -5523,6 +5763,13 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     protected void onSizeChanged(VideoSize size) {
         applyResizeMode(getScale());
         mBinding.widget.size.setText(player().getSizeText());
+        recordLibrarySize(size);
+    }
+
+    private void recordLibrarySize(VideoSize size) {
+        if (!isLibraryPlayback() || service() == null || !isOwner() || mHistory == null || size.width <= 0 || size.height <= 0
+                || !player().isPlaying() || (player().isExo() && !player().getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO))) return;
+        PlaybackQuality.record(mHistory.getCid(), getKey(), getId(), mHistory.getVodFlag(), size.width, size.height);
     }
 
     @Override
@@ -5569,6 +5816,15 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onReleaseAvailability(GuanyingActivity.ReleaseAvailability event) {
+        if (mBinding == null) return;
+        View button = mBinding.control.action.tvproUpdate;
+        boolean restore = !event.available() && button.hasFocus();
+        button.setVisibility(event.available() ? View.VISIBLE : View.GONE);
+        if (restore) getFocus2().requestFocus();
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
     public void onRefreshEvent(RefreshEvent event) {
         if (isRedirect()) return;
         if (event.getType() == RefreshEvent.Type.DETAIL) getDetail();
@@ -5601,7 +5857,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     private long resolveInitialPlaybackPosition() {
         if (mHistory == null) return C.TIME_UNSET;
-        if (mHistory.isNearEnding()) {
+        if (mHistory.isNearEnding() && (!getIntent().hasExtra(SHELF_CONFIG) || LibraryEpisodes.complete(mHistory))) {
             SpiderDebug.log("video-flow", "reset near-end history position=%d duration=%d key=%s", mHistory.getPosition(), mHistory.getDuration(), getHistoryKey());
             mHistory.resetPlaybackPosition();
             syncHistory();
@@ -5689,6 +5945,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void startSearch(String keyword) {
+        if (isDirectPlayback()) {
+            showLibraryError("请返回影片详情选择其他播放线路。");
+            return;
+        }
         mQuickAdapter.clear();
         mBinding.quick.setVisibility(View.GONE);
         dismissQuickSearchDialog();
@@ -5962,6 +6222,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        // A second OK can still reach this window while input focus transfers to the picker.
+        if (KeyUtil.isEnterKey(event) && EpisodeListDialog.isShowing(this)) return true;
         if (dispatchDiscMenuKey(event)) return true;
         if (KeyUtil.isActionUp(event) && KeyUtil.isBackKey(event) && mBinding.lutQuick.hideIfVisible()) return true;
         if (isVisible(mBinding.lutQuick)) return dispatchLutQuickKey(event);
@@ -6325,11 +6587,20 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     @Override
     protected void onStop() {
+        if (!isFinishing() && !isPlaybackExiting() && service() != null && isOwner()) saveHistory();
         super.onStop();
         if (mOsd != null) mOsd.stop();
         if (mKaraoke != null) mKaraoke.clear();
         stopAudioCoverRotation();
         if (PlayerSetting.isBackgroundOff()) mClock.stop();
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle state) {
+        super.onSaveInstanceState(state);
+        if (isLibraryPlayback()) {
+            state.putBoolean(SHELF_HAS_STARTED, !getIntent().hasExtra(SHELF_EPISODE));
+        }
     }
 
     @Override
@@ -6340,7 +6611,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             hideControl();
         } else if (isVisible(mBinding.widget.center)) {
             hideCenter();
-        } else if (isFullscreen()) {
+        } else if (isFullscreen() && !isLibraryPlayback()) {
             exitFullscreen();
         } else {
             finishVideoPlayback();
@@ -6358,7 +6629,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         saveHistory(true);
         markPlaybackExiting();
         stopPlayback();
-        if (isTaskRoot()) startActivity(new Intent(this, HomeActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        if (isTaskRoot()) startActivity(new Intent(this, GuanyingActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
         super.onBackInvoked();
     }
 

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="guanying_background">#08090B</color>
+    <color name="guanying_surface">#17181C</color>
+    <color name="guanying_surface_raised">#202125</color>
+    <color name="guanying_surface_overlay">#F217181C</color>
+    <color name="guanying_text">#F4F1EA</color>
+    <color name="guanying_focus">#F6F2E9</color>
+    <color name="guanying_muted">#C2C0BD</color>
+    <color name="guanying_outline">#24F4F1EA</color>
+    <color name="guanying_control">#14F4F1EA</color>
+    <color name="guanying_control_active">#2EF4F1EA</color>
+    <color name="guanying_progress">#D89B48</color>
+</resources>

@@ -1,4 +1,29 @@
-# WebHomeTV
+# TVPro
+
+TVPro 是面向 Android TV 的遥控器观影应用。支持首页一键续播、分类和豆瓣榜单、跨来源搜索与推荐线路。片单、播放来源、网盘账号、主题及缓存集中在「更多 → 设置中心」。
+
+- [下载最新正式版](https://github.com/Proberen/TVPro/releases/latest)
+- [查看历史版本](https://github.com/Proberen/TVPro/releases)
+- Android TV 通用 APK 支持 ARM64 和 ARMv7，包名为 `cn.guanying.tv`。
+
+### 应用内更新
+
+在「更多 → 设置中心 → 版本、缓存与高级设置」选择「检查更新」。发现新版后，浏览页面右上角和播放器控制区会显示「有新版本」。打开后可以下载，TVPro 会先验证 APK 的摘要、包名、版本和签名，再打开 Android 的安装确认界面。
+
+### 本地构建与发布
+
+准备 Android SDK、项目所需的 JDK 和可用的 Python 3.10，在仓库根目录配置本机 SDK 路径。电视端测试包和正式版使用同一个 Leanback Universal 源集。
+
+```bash
+./gradlew :app:assembleDebug
+./gradlew :app:assembleLeanbackUniversalRelease
+```
+
+正式版从 `app/build/outputs/apk/leanbackUniversal/release/` 取出。发布者用 TVPro 签名密钥在本地签名并通过 `apksigner verify`，同时核对包名、签名继承、版本号、双 ABI 与覆盖安装。将 APK 命名为 `TVPro-版本号-android-tv.apk`，生成 `SHA256SUMS.txt`，与同一源码提交的 `v版本号` 标签一起发布到 GitHub Releases。GitHub 只承载源码和发行附件。签名密钥与本机配置保存在仓库外。
+
+本仓继续使用 [GPL-3.0](LICENSE.md)。TVPro 基于 [WebHomeTV](https://github.com/webhtv/webhtv) 和 [FongMi TV](https://github.com/FongMi/TV)，下方保留上游项目的说明与构建参考。
+
+## 上游 WebHomeTV
 
 WebHomeTV 是基于 [FongMi](https://github.com/FongMi/TV) / CatVod 生态二次开发的 Android 影音应用,保留原有点播、直播、Spider、解析、投屏、本地 HTTP 服务等能力,并重点增强了 **WebHome 自定义首页**、**App Native SDK**、**管理页面**、**远程托管**、**WebHome 扩展**、**登录态学习/同步**、**网盘链接检测**、**站点健康排序**、**观影记录同步** 和 **Nostr/TMDB 推荐首页**。
 

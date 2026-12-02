@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature
         android:name="android.hardware.touchscreen"
@@ -22,7 +23,11 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <application android:banner="@mipmap/ic_banner">
+    <application
+        android:banner="@drawable/guanying_banner"
+        android:icon="@drawable/guanying_icon"
+        android:roundIcon="@drawable/guanying_icon"
+        tools:replace="android:icon,android:roundIcon">
 
         <meta-data
             android:name="design_width_in_dp"
@@ -38,12 +43,14 @@
             android:screenOrientation="sensorLandscape" />
 
         <activity
-            android:name=".ui.activity.HomeActivity"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
+            android:name=".guanying.GuanyingActivity"
+            android:label="@string/app_name"
+            android:icon="@drawable/guanying_icon"
+            android:enableOnBackInvokedCallback="false"
             android:exported="true"
             android:launchMode="singleTop"
             android:screenOrientation="sensorLandscape"
-            android:theme="@style/Theme.Splash">
+            android:theme="@style/Theme.App">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
@@ -60,6 +67,8 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -101,6 +110,11 @@
             </intent-filter>
         </activity>
 
+        <activity-alias
+            android:name=".ui.activity.HomeActivity"
+            android:exported="true"
+            android:targetActivity=".guanying.GuanyingActivity" />
+
         <activity
             android:name=".ui.activity.CastActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
@@ -123,14 +137,14 @@
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:exported="true"
             android:launchMode="singleTop"
-            android:parentActivityName=".ui.activity.HomeActivity"
+            android:parentActivityName=".guanying.GuanyingActivity"
             android:screenOrientation="sensorLandscape" />
 
         <activity
             android:name=".ui.activity.VideoActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden|navigation"
             android:launchMode="singleTop"
-            android:parentActivityName=".ui.activity.HomeActivity"
+            android:parentActivityName=".guanying.GuanyingActivity"
             android:screenOrientation="sensorLandscape" />
 
         <activity

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN" class="release-page">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>TVPro 版本更新</title>
+  <script src="theme-boot.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="release-panel" aria-labelledby="release-title">
+    <div class="drawer-head">
+      <h1 id="release-title" class="page-title">版本更新</h1>
+      <button type="button" id="close" class="chip">关闭</button>
+    </div>
+    <p id="installed" class="quiet"></p>
+    <h2 id="version" hidden></h2>
+    <p id="notes" hidden></p>
+    <p id="state" role="status" aria-live="polite"></p>
+    <div id="transfer" hidden><progress id="progress" max="100" value="0" aria-label="下载进度"></progress><span id="percent"></span></div>
+    <div class="actions">
+      <button type="button" class="pill primary" id="check" hidden>检查更新</button>
+      <button type="button" class="pill primary" id="download" hidden>下载更新</button>
+      <button type="button" class="pill" id="cancel" hidden>取消下载</button>
+      <button type="button" class="pill primary" id="install" hidden>安装更新</button>
+      <button type="button" class="pill primary" id="permission" hidden>允许安装</button>
+    </div>
+  </main>
+  <script src="tv-ui.js"></script>
+  <script src="updates.js"></script>
+</body>
+</html>

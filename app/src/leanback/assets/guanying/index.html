@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src https: http: data:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>TVPro</title>
+  <script src="theme-boot.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="surface">
+    <header id="topbar">
+      <span class="brand" aria-label="TVPro">
+        <svg viewBox="0 0 56 40" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true">
+          <path d="M6 14v-3a5 5 0 0 1 5-5h7m20 0h7a5 5 0 0 1 5 5v3m0 12v3a5 5 0 0 1-5 5h-7m-20 0h-7a5 5 0 0 1-5-5v-3" stroke-width="3.6"/>
+          <path d="M23 20h10" stroke-width="2.7" opacity=".68"/>
+        </svg><span>TVPro</span>
+      </span>
+      <nav aria-label="主导航">
+        <button type="button" class="nav" data-key="nav-home">首页</button>
+        <button type="button" class="nav" data-key="nav-category">分类</button>
+        <button type="button" class="nav" data-key="nav-search">搜索</button>
+        <button type="button" class="nav" data-key="nav-more">更多</button>
+      </nav>
+    </header>
+    <button type="button" id="update-badge" class="chip" data-key="update-badge" aria-haspopup="dialog" hidden>有新版本</button>
+    <main id="screen" data-scroll="screen"></main>
+  </div>
+  <div id="overlay" hidden></div>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+  <div id="play-status" role="status" class="busy" hidden>正在打开播放器…</div>
+  <script src="tv-ui.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

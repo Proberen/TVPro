@@ -26,7 +26,7 @@ public class FileActivity extends BaseActivity implements FileAdapter.OnClickLis
     private boolean selectDir;
 
     private boolean isRoot() {
-        return Path.root().equals(dir);
+        return dir == null || Path.root().equals(dir);
     }
 
     @Override
@@ -48,7 +48,11 @@ public class FileActivity extends BaseActivity implements FileAdapter.OnClickLis
     }
 
     private void checkPermission() {
-        PermissionUtil.requestFile(this, allGranted -> update(Path.root()));
+        PermissionUtil.requestFile(this, granted -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (granted) update(Path.root());
+            else mBinding.progressLayout.showContent(true, 0);
+        });
     }
 
     private void update(File dir) {
