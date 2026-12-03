@@ -36,7 +36,9 @@
             android:focusable="true"
             android:padding="8dp"
             android:src="@drawable/ic_action_search"
-            android:visibility="gone" />
+            android:stateListAnimator="@animator/player_action_press"
+            android:visibility="gone"
+            app:tint="@color/selector_control_sheet_text" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/load"
@@ -58,7 +60,9 @@
             android:background="@drawable/selector_control_sheet_button"
             android:focusable="true"
             android:padding="8dp"
-            android:src="@drawable/ic_action_choose" />
+            android:src="@drawable/ic_action_choose"
+            android:stateListAnimator="@animator/player_action_press"
+            app:tint="@color/selector_control_sheet_text" />
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/setting"
@@ -68,7 +72,9 @@
             android:background="@drawable/selector_control_sheet_button"
             android:focusable="true"
             android:padding="8dp"
-            android:src="@drawable/ic_danmaku_setting" />
+            android:src="@drawable/ic_danmaku_setting"
+            android:stateListAnimator="@animator/player_action_press"
+            app:tint="@color/selector_control_sheet_text" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 

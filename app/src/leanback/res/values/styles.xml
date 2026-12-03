@@ -20,6 +20,7 @@
         <item name="android:windowTranslucentStatus">true</item>
         <item name="android:windowTranslucentNavigation">true</item>
         <item name="android:windowAnimationStyle">@style/NoAnim</item>
+        <item name="tvproSeekStyle">@style/TVProVodTimeBar</item>
     </style>
 
     <style name="Theme.Splash" parent="Theme.Base">
@@ -62,9 +63,11 @@
         <item name="android:background">@drawable/selector_tvpro_hud_action</item>
         <item name="android:textColor">@color/selector_tvpro_hud_text</item>
         <item name="android:gravity">center</item>
-        <item name="android:minHeight">38dp</item>
-        <item name="android:paddingLeft">14dp</item>
-        <item name="android:paddingRight">14dp</item>
+        <item name="android:minHeight">36dp</item>
+        <item name="android:paddingLeft">12dp</item>
+        <item name="android:paddingRight">12dp</item>
+        <item name="android:drawablePadding">5dp</item>
+        <item name="android:textSize">13sp</item>
         <item name="android:singleLine">true</item>
         <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:stateListAnimator">@animator/player_action_press</item>
@@ -77,13 +80,15 @@
     </style>
 
     <style name="TVProVodTimeBar">
-        <item name="bar_height">3dp</item>
-        <item name="touch_target_height">32dp</item>
-        <item name="scrubber_enabled_size">5dp</item>
-        <item name="scrubber_dragged_size">14dp</item>
+        <item name="bar_height">4dp</item>
+        <item name="touch_target_height">28dp</item>
+        <item name="scrubber_enabled_size">10dp</item>
+        <item name="scrubber_dragged_size">16dp</item>
         <item name="scrubber_disabled_size">0dp</item>
+        <item name="played_color">@color/tvpro_timeline_played</item>
         <item name="buffered_color">@color/tvpro_timeline_buffered</item>
         <item name="unplayed_color">@color/tvpro_timeline_remaining</item>
+        <item name="scrubber_color">#FFFFFFFF</item>
     </style>
 
     <style name="TVProPlayerSheetTheme">
@@ -97,10 +102,12 @@
     </style>
 
     <style name="TVProPlayerSheetAction" parent="Widget.Material3.Button.TonalButton">
-        <item name="cornerRadius">10dp</item>
+        <item name="cornerRadius">14dp</item>
         <item name="backgroundTint">@color/selector_dialog_glass_button_tint</item>
         <item name="rippleColor">@color/guanying_control_active</item>
         <item name="android:textColor">@color/selector_control_sheet_text</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:stateListAnimator">@animator/player_action_press</item>
         <item name="strokeWidth">1dp</item>
         <item name="strokeColor">@color/tvpro_player_border</item>
     </style>
@@ -110,23 +117,26 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_marginTop">16dp</item>
         <item name="android:layout_marginBottom">8dp</item>
-        <item name="android:textColor">@color/guanying_muted</item>
-        <item name="android:textSize">13sp</item>
-        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/tvpro_glass_text_muted</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:letterSpacing">0.04</item>
     </style>
 
     <style name="ControlSheetButton">
         <item name="android:layout_width">0dp</item>
-        <item name="android:layout_height">38dp</item>
+        <item name="android:layout_height">40dp</item>
         <item name="android:layout_weight">1</item>
-        <item name="android:layout_marginEnd">7dp</item>
+        <item name="android:layout_marginEnd">8dp</item>
         <item name="android:background">@drawable/selector_control_sheet_button</item>
-        <item name="android:paddingLeft">2dp</item>
-        <item name="android:paddingRight">2dp</item>
+        <item name="android:paddingLeft">8dp</item>
+        <item name="android:paddingRight">8dp</item>
         <item name="android:focusable">true</item>
         <item name="android:gravity">center</item>
         <item name="android:singleLine">true</item>
         <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:stateListAnimator">@animator/player_action_press</item>
         <item name="android:textColor">@color/selector_control_sheet_text</item>
         <item name="android:textSize">13sp</item>
     </style>

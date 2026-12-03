@@ -2,6 +2,7 @@ package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Dialog;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -11,6 +12,7 @@ import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.core.view.WindowCompat;
 import androidx.viewbinding.ViewBinding;
 
@@ -44,6 +46,7 @@ public abstract class BaseBottomSheetDialog extends BottomSheetDialogFragment {
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             if (Util.isFullscreen(getActivity())) window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         }
+        if (transparent() || LightDialog.isPlayerPanel(getActivity())) PlayerGlassWindow.apply(window);
         return dialog;
     }
 
@@ -74,6 +77,14 @@ public abstract class BaseBottomSheetDialog extends BottomSheetDialogFragment {
         return false;
     }
 
+    protected int getLeanbackSheetWidth() {
+        return 0;
+    }
+
+    protected int getLeanbackSheetBottomInset() {
+        return 0;
+    }
+
     protected void setBehavior(BottomSheetDialog dialog) {
         FrameLayout sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
         if (sheet == null) return;
@@ -84,7 +95,24 @@ public abstract class BaseBottomSheetDialog extends BottomSheetDialogFragment {
             sheet.setBackgroundColor(color);
             if (sheet.getParent() instanceof View) ((View) sheet.getParent()).setBackgroundColor(color);
             Window window = dialog.getWindow();
-            if (window != null) window.setBackgroundDrawableResource(android.R.color.transparent);
+            if (window != null) {
+                window.setBackgroundDrawableResource(android.R.color.transparent);
+                PlayerGlassWindow.apply(window);
+            }
+        }
+        if (Util.isLeanback() && getLeanbackSheetWidth() > 0) {
+            ViewGroup.LayoutParams params = sheet.getLayoutParams();
+            params.width = getLeanbackSheetWidth();
+            if (params instanceof CoordinatorLayout.LayoutParams lp) {
+                lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;
+            }
+            sheet.setLayoutParams(params);
+            int bottomInset = getLeanbackSheetBottomInset();
+            if (bottomInset > 0) {
+                sheet.setPadding(sheet.getPaddingLeft(), Math.max(sheet.getPaddingTop(), ResUtil.dp2px(24)), sheet.getPaddingRight(), bottomInset);
+            }
+            sheet.setClipChildren(false);
+            sheet.setClipToPadding(false);
         }
         BottomSheetBehavior<FrameLayout> behavior = BottomSheetBehavior.from(sheet);
         behavior.setState(BottomSheetBehavior.STATE_EXPANDED);

@@ -115,7 +115,16 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
         binding.secondary.setText(secondarySubtitle ? R.string.play_track_primary_subtitle : R.string.play_track_secondary_subtitle);
         binding.secondary.setContentDescription(binding.secondary.getText());
         binding.secondary.setVisibility(hasSecondarySubtitle() ? View.VISIBLE : View.GONE);
-        binding.recycler.post(() -> binding.recycler.scrollToPosition(adapter.getSelected()));
+        binding.recycler.post(() -> {
+            int selected = adapter.getSelected();
+            binding.recycler.scrollToPosition(selected);
+            if (Util.isLeanback()) {
+                binding.recycler.post(() -> {
+                    var holder = binding.recycler.findViewHolderForAdapterPosition(selected);
+                    if (holder != null) holder.itemView.requestFocus();
+                });
+            }
+        });
         binding.recycler.setVisibility(adapter.getItemCount() == 0 ? View.GONE : View.VISIBLE);
         binding.offset.setVisibility(hasText() || hasAudio() ? View.VISIBLE : View.GONE);
         binding.choose.setVisibility(hasChoose() ? View.VISIBLE : View.GONE);
@@ -198,12 +207,22 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
 
     @Override
     protected boolean transparent() {
-        return !Util.isLeanback();
+        return true;
     }
 
     @Override
     protected boolean stableOverlay() {
-        return !Util.isLeanback();
+        return true;
+    }
+
+    @Override
+    protected int getLeanbackSheetWidth() {
+        return Math.min(ResUtil.dp2px(480), Math.round(ResUtil.getScreenWidth(requireContext()) * 0.50f));
+    }
+
+    @Override
+    protected int getLeanbackSheetBottomInset() {
+        return ResUtil.dp2px(48);
     }
 
     private final ActivityResultLauncher<Intent> launcher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {

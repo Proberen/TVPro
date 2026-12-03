@@ -2,6 +2,7 @@ package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Dialog;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,6 +13,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -114,8 +116,10 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         Window window = dialog.getWindow();
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         window.setDimAmount(0f);
+        window.setBackgroundDrawableResource(android.R.color.transparent);
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         WindowCompat.setDecorFitsSystemWindows(window, false);
+        PlayerGlassWindow.apply(window);
         Util.hideSystemUI(window);
         if (getActivity() != null) Util.hideSystemUI(getActivity());
         window.getDecorView().post(() -> Util.hideSystemUI(window));
@@ -131,6 +135,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
 
     @Override
     protected void initView() {
+        binding.getRoot().setClipToOutline(true);
         scrollBasePaddingBottom = binding.controlScroll.getPaddingBottom();
         setControlPadding();
         setSheetBackground();
@@ -423,11 +428,29 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         FrameLayout sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
         if (sheet == null) return;
         sheet.setBackgroundColor(ResUtil.getColor(R.color.transparent));
+        if (sheet.getParent() instanceof View) ((View) sheet.getParent()).setBackgroundColor(ResUtil.getColor(R.color.transparent));
+        if (Util.isLeanback()) {
+            ViewGroup.LayoutParams lp = sheet.getLayoutParams();
+            lp.width = getLeanbackControlWidth();
+            if (lp instanceof CoordinatorLayout.LayoutParams clp) {
+                clp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM;
+            }
+            sheet.setLayoutParams(lp);
+            sheet.setPadding(0, ResUtil.dp2px(18), 0, ResUtil.dp2px(36));
+            sheet.setClipChildren(false);
+            sheet.setClipToPadding(false);
+        }
         BottomSheetBehavior<FrameLayout> behavior = BottomSheetBehavior.from(sheet);
         behavior.setFitToContents(false);
         behavior.setDraggable(false);
         setSheetHeight(sheet, behavior);
         sheet.post(() -> setSheetHeight(sheet, behavior));
+    }
+
+    private int getLeanbackControlWidth() {
+        int screen = ResUtil.getScreenWidth(requireContext());
+        if (ResUtil.isLand(requireContext())) return Math.min(ResUtil.dp2px(680), Math.round(screen * 0.66f));
+        return Math.min(ResUtil.dp2px(560), Math.round(screen * 0.90f));
     }
 
     private void setSheetHeight(FrameLayout sheet, BottomSheetBehavior<FrameLayout> behavior) {
@@ -445,15 +468,15 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         if (binding == null || binding.controlScroll.getChildCount() == 0) return getPanelMaxHeight();
         setControlPadding();
         View content = binding.controlScroll.getChildAt(0);
-        int width = sheet.getWidth() > 0 ? sheet.getWidth() : ResUtil.getScreenWidth(requireContext());
+        int width = sheet.getWidth() > 0 ? sheet.getWidth() : (Util.isLeanback() ? getLeanbackControlWidth() : ResUtil.getScreenWidth(requireContext()));
         int contentWidth = Math.max(0, width - binding.controlScroll.getPaddingStart() - binding.controlScroll.getPaddingEnd());
         content.measure(View.MeasureSpec.makeMeasureSpec(contentWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        return content.getMeasuredHeight() + binding.controlScroll.getPaddingTop() + binding.controlScroll.getPaddingBottom() + ResUtil.dp2px(8);
+        return content.getMeasuredHeight() + binding.controlScroll.getPaddingTop() + binding.controlScroll.getPaddingBottom() + sheet.getPaddingTop() + sheet.getPaddingBottom() + ResUtil.dp2px(8);
     }
 
     private int getPanelMaxHeight() {
         int screen = ResUtil.getScreenHeight(requireContext());
-        if (ResUtil.isLand(requireContext())) return Math.max(ResUtil.dp2px(260), Math.min(ResUtil.dp2px(420), Math.round(screen * 0.82f)));
+        if (ResUtil.isLand(requireContext())) return Math.max(ResUtil.dp2px(280), Math.min(ResUtil.dp2px(460), Math.round(screen * 0.88f)));
         int available = getPortAvailableHeight(screen);
         int desired = Math.min(ResUtil.dp2px(640), Math.round(screen * 0.68f));
         int min = ResUtil.dp2px(330);

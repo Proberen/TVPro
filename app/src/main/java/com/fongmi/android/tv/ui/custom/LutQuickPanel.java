@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.ui.custom;
 
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
@@ -19,6 +20,7 @@ import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.lut.LutPreset;
 import com.fongmi.android.tv.player.lut.LutSetting;
 import com.fongmi.android.tv.player.lut.LutStore;
+import com.fongmi.android.tv.ui.dialog.LightDialog;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
@@ -39,6 +41,7 @@ public class LutQuickPanel extends FrameLayout {
     private MaterialTextView favorite;
     private MaterialTextView empty;
     private RecyclerView recycler;
+    private final Context textContext;
     private final PanelAdapter adapter;
     private final View panel;
     private PlayerManager player;
@@ -50,10 +53,11 @@ public class LutQuickPanel extends FrameLayout {
     private String lastClickId;
     private long lastClickTime;
 
-    public LutQuickPanel(android.content.Context context, android.util.AttributeSet attrs) {
+    public LutQuickPanel(Context context, android.util.AttributeSet attrs) {
         super(context, attrs);
         setVisibility(GONE);
         setClipChildren(true);
+        textContext = LightDialog.playerTextContext(context);
         panel = createPanel();
         adapter = new PanelAdapter();
         recycler.setAdapter(adapter);
@@ -93,11 +97,11 @@ public class LutQuickPanel extends FrameLayout {
             if (favoriteOnly && !favorites.contains(preset.getId())) continue;
             items.add(Entry.preset(preset));
         }
-        empty.setText(favoriteOnly ? R.string.lut_empty_favorites : R.string.lut_empty_presets);
+        empty.setText(textContext.getString(favoriteOnly ? R.string.lut_empty_favorites : R.string.lut_empty_presets));
         empty.setVisibility(items.isEmpty() || (!favoriteOnly && items.size() <= 1) ? VISIBLE : GONE);
         adapter.setItems(items);
         if (getVisibility() == VISIBLE && shouldFocusSelectedEntry()) recycler.post(this::focusSelectedEntry);
-        delay.setText(ResUtil.getString(R.string.lut_preview_delay_value, LutSetting.getPreviewSeconds()));
+        delay.setText(textContext.getString(R.string.lut_preview_delay_value, LutSetting.getPreviewSeconds()));
         updateAllButton();
         updateFavoriteButton();
     }
@@ -194,7 +198,7 @@ public class LutQuickPanel extends FrameLayout {
     private void toggleFavorite(LutPreset preset) {
         boolean enabled = LutSetting.toggleFavorite(preset);
         LutStore.resortCache();
-        Notify.show(enabled ? R.string.lut_favorited : R.string.lut_unfavorited);
+        Notify.show(textContext.getString(enabled ? R.string.lut_favorited : R.string.lut_unfavorited));
         resetClickTracking();
         refreshList();
         if (refresh != null) refresh.run();
@@ -218,6 +222,10 @@ public class LutQuickPanel extends FrameLayout {
     private View createPanel() {
         FrameLayout container = new FrameLayout(getContext());
         FrameLayout.LayoutParams containerParams = new FrameLayout.LayoutParams(dp(PANEL_WIDTH_DP), LayoutParams.MATCH_PARENT, Gravity.END);
+        if (Util.isLeanback()) {
+            int inset = dp(18);
+            containerParams.setMargins(0, inset, inset, inset);
+        }
         container.setLayoutParams(containerParams);
         if (Util.isLeanback()) container.setBackgroundResource(R.drawable.shape_player_child_sheet_panel);
         else container.setBackgroundColor(0xE6101118);
@@ -234,11 +242,11 @@ public class LutQuickPanel extends FrameLayout {
         MaterialTextView title = text(R.string.player_lut, Util.isLeanback() ? 20 : 16, true);
         header.addView(title, new androidx.appcompat.widget.LinearLayoutCompat.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         MaterialTextView reset = chip();
-        reset.setText(R.string.lut_reset);
+        reset.setText(textContext.getString(R.string.lut_reset));
         reset.setOnClickListener(view -> select(null));
         header.addView(reset);
         MaterialTextView close = chip();
-        close.setText(R.string.lut_close);
+        close.setText(textContext.getString(R.string.lut_close));
         close.setOnClickListener(view -> hide());
         header.addView(close);
 
@@ -254,26 +262,26 @@ public class LutQuickPanel extends FrameLayout {
         tools.addView(delay);
 
         all = chip();
-        all.setText(R.string.lut_all);
+        all.setText(textContext.getString(R.string.lut_all));
         all.setOnClickListener(view -> showAll());
         all.setOnFocusChangeListener((v, focused) -> applyBg((MaterialTextView) v, !favoriteOnly, focused));
         tools.addView(all);
 
         favorite = chip();
-        favorite.setText(R.string.lut_favorite);
+        favorite.setText(textContext.getString(R.string.lut_favorite));
         favorite.setOnClickListener(view -> toggleFavoriteOnly());
         favorite.setOnFocusChangeListener((v, focused) -> applyBg((MaterialTextView) v, favoriteOnly, focused));
         tools.addView(favorite);
 
         MaterialTextView importView = chip();
-        importView.setText(R.string.lut_local);
+        importView.setText(textContext.getString(R.string.lut_local));
         importView.setOnClickListener(view -> {
             if (importCallback != null) importCallback.onImportLut();
         });
         tools.addView(importView);
 
         MaterialTextView dirView = chip();
-        dirView.setText(R.string.lut_directory);
+        dirView.setText(textContext.getString(R.string.lut_directory));
         dirView.setOnClickListener(view -> {
             if (importCallback != null) importCallback.onSelectLutDir();
         });
@@ -336,7 +344,7 @@ public class LutQuickPanel extends FrameLayout {
         int current = LutSetting.getPreviewSeconds();
         int next = current < 2 ? 2 : current < 3 ? 3 : current < 5 ? 5 : current < 8 ? 8 : 1;
         LutSetting.putPreviewSeconds(next);
-        delay.setText(ResUtil.getString(R.string.lut_preview_delay_value, next));
+        delay.setText(textContext.getString(R.string.lut_preview_delay_value, next));
     }
 
     private MaterialTextView chip() {
@@ -358,7 +366,7 @@ public class LutQuickPanel extends FrameLayout {
 
     private MaterialTextView text(int resId, int sp, boolean bold) {
         MaterialTextView view = new MaterialTextView(getContext());
-        if (resId != 0) view.setText(resId);
+        if (resId != 0) view.setText(textContext.getString(resId));
         if (Util.isLeanback()) view.setTextColor(ContextCompat.getColorStateList(getContext(), R.color.selector_control_sheet_text));
         else view.setTextColor(Color.WHITE);
         view.setTextSize(sp);
@@ -409,8 +417,8 @@ public class LutQuickPanel extends FrameLayout {
             return preset == null;
         }
 
-        String getText() {
-            return preset == null ? ResUtil.getString(R.string.lut_original) : preset.getName();
+        String getText(Context context) {
+            return preset == null ? context.getString(R.string.lut_original) : preset.getName();
         }
 
         boolean isSelected() {
@@ -445,7 +453,8 @@ public class LutQuickPanel extends FrameLayout {
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
             Entry entry = items.get(position);
-            holder.text.setText(Util.isLeanback() && entry.isSelected() ? "✓  " + entry.getText() : entry.getText());
+            String label = entry.getText(textContext);
+            holder.text.setText(Util.isLeanback() && entry.isSelected() ? "✓  " + label : label);
             applyBg(holder.text, entry.isSelected(), holder.text.hasFocus());
             holder.text.setOnFocusChangeListener((view, focused) -> applyBg((MaterialTextView) view, entry.isSelected(), focused));
             holder.text.setOnClickListener(view -> onEntryClick(entry));

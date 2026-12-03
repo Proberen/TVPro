@@ -37,6 +37,7 @@
   var initialFocus = true;
   var noticeTimer;
   var focusIndex;
+  var sidebarReturn = null;
   var savingPlayback = false;
   var detailRun = null;
   var lineQualities = new WeakMap();
@@ -223,6 +224,37 @@
     return /^(?:已完结|完结|全集完结)$/.test(s) ? '已完结' : '';
   }
 
+  function scoreBadge(item) {
+    var raw = str(item && item.remarks).trim();
+    var m = raw.match(/^(?:(?:豆瓣|评分)[：:\s]*)?([1-9](?:\.\d)?|10(?:\.0)?)\s*分?$/);
+    if (m) return { text: m[1], usedRemarks: true };
+    var meta = textValue(item && item.meta);
+    m = meta.match(/(?:^|[·\s])(?:豆瓣|评分)[：:\s]*([1-9](?:\.\d)?|10(?:\.0)?)\s*分?(?=$|[·\s])/);
+    if (m) return { text: m[1], usedRemarks: false };
+    return null;
+  }
+
+  function renderMetaPills(container, values) {
+    var seen = Object.create(null);
+    var tokens = [];
+    values.forEach(function (entry) {
+      textValue(entry).split(/\s*[·•]\s*/).forEach(function (part) {
+        var v = part.trim();
+        if (!v || seen[v] || /^评分\s*[：:]\s*0(?:\.0+)?\s*$/.test(v)) return;
+        seen[v] = true;
+        tokens.push(v);
+      });
+    });
+    var sig = JSON.stringify(tokens);
+    if (container.metaSig === sig) return;
+    container.metaSig = sig;
+    container.textContent = '';
+    tokens.slice(0, 8).forEach(function (token) {
+      append(container, 'span', 'meta-pill', token);
+    });
+    container.hidden = !tokens.length;
+  }
+
   function toast(message) {
     clearTimeout(noticeTimer);
     notice.textContent = message;
@@ -267,9 +299,24 @@
     image(art, [wide && item.backdrop, wide && item.artworkThumb, item.artworkFallback, item.poster], eager, wide ? function (img) {
       img.classList.toggle('portrait', img.naturalHeight > img.naturalWidth);
     } : null);
-    var badge = item.folder === true ? '文件夹' : item.group === 'movie' ? '' : episodeBadge(item.remarks);
+    var score = null, badge = '', usedRemarks = false;
     if (item.state === 'new') badge = '有新集';
-    if (badge) append(art, 'span', 'badge' + (item.state === 'new' ? ' new' : ''), badge);
+    else if (item.folder === true) badge = '文件夹';
+    else {
+      score = scoreBadge(item);
+      if (score) usedRemarks = score.usedRemarks;
+      else if (item.group !== 'movie') {
+        badge = episodeBadge(item.remarks);
+        if (badge) usedRemarks = true;
+      }
+    }
+    if (score) {
+      var badgeNode = append(art, 'span', 'badge badge-score');
+      append(badgeNode, 'span', 'badge-star', '★').setAttribute('aria-hidden', 'true');
+      append(badgeNode, 'span', '', score.text);
+    } else if (badge) {
+      append(art, 'span', 'badge' + (item.state === 'new' ? ' new' : ''), badge);
+    }
     if (zone === 'category' && view.group && view.group.id === rankGroup.id && Number.isSafeInteger(item.rank) && item.rank > 0) {
       append(art, 'span', 'badge rank', '第 ' + item.rank + ' 名');
     }
@@ -279,7 +326,7 @@
     }
     append(node, 'span', 'card-title', title);
     var site = zone === 'search' ? (item.siteName || item.site) : '';
-    var subtitle = item.label || info([item.meta, !badge ? item.remarks : '', site]);
+    var subtitle = item.label || info([item.meta, !usedRemarks ? item.remarks : '', site]);
     append(node, 'span', 'card-meta', textValue(subtitle));
     return node;
   }
@@ -303,7 +350,7 @@
       var signature = JSON.stringify(item);
       if (!node || node.cardSignature !== signature) {
         if (node) node.remove();
-        node = card(rail, item, zone, wide, eager && index < 4);
+        node = card(rail, item, zone, wide, eager && index < (wide ? 4 : 5));
         node.cardSignature = signature;
       }
       if (rail.children[index] !== node) rail.insertBefore(node, rail.children[index] || null);
@@ -788,7 +835,7 @@
       ui.hero = append(slot, 'section', 'hero');
       var feature = append(ui.hero, 'div', 'feature');
       ui.title = append(feature, 'h1');
-      ui.meta = append(feature, 'p', 'metadata');
+      ui.meta = append(feature, 'div', 'metadata');
       ui.meter = append(feature, 'div', 'resume-progress');
       ui.bar = append(append(ui.meter, 'span', 'resume-track'), 'b');
       ui.percent = append(ui.meter, 'span');
@@ -807,7 +854,7 @@
       ui.artKey = artKey;
     }
     text(ui.title, display.title);
-    text(ui.meta, info([display.next ? '接着看下一集' : '接着看', display.episode]));
+    renderMetaPills(ui.meta, [display.next ? '接着看下一集' : '接着看', display.episode]);
     ui.meter.hidden = display.percent === null;
     if (!ui.meter.hidden) {
       ui.bar.style.width = display.percent + '%';
@@ -843,7 +890,7 @@
         backdrop(hero, item, d);
         var feature = append(hero, 'div', 'feature');
         append(feature, 'h1', '', nameOf(item));
-        append(feature, 'p', 'metadata', info([d && d.meta || item.meta, d && d.remarks || item.remarks]));
+        renderMetaPills(append(feature, 'div', 'metadata'), [d && d.meta || item.meta, d && d.remarks || item.remarks]);
         append(feature, 'p', 'synopsis', textValue(d && d.description || item.description));
         var actions = row(feature, 'actions');
         var route = d ? routeIndex(d) : -1;
@@ -1370,15 +1417,17 @@
 
   function appearance(v, parent) {
     var current = theme.current;
-    append(parent, 'h2', 'settings-label', '显示模式');
-    var modes = row(parent, 'settings-options');
+    var baseGroup = append(parent, 'section', 'settings-group');
+    append(baseGroup, 'h2', 'settings-label', '显示模式');
+    var modes = row(baseGroup, 'settings-options');
     [['dark','深墨'],['light','暖纸']].forEach(function (pair) {
       selectMark(button(modes, 'theme:' + pair[0], pair[1], 'chip', function () { saveTheme(v, { mode: pair[0] }); }), current.mode === pair[0]);
     });
-    append(parent, 'h2', 'settings-label', '全局主题色');
-    palette(parent, 'accent', current.accent, false, function (id) { saveTheme(v, { accent: id }); });
-    append(parent, 'h2', 'settings-label', '按钮独立配色');
-    var roles = scrolling(row(parent, 'settings-options rail'), 'theme-roles', 'x');
+    append(baseGroup, 'h2', 'settings-label', '全局主题色');
+    palette(baseGroup, 'accent', current.accent, false, function (id) { saveTheme(v, { accent: id }); });
+    var roleGroup = append(parent, 'section', 'settings-group');
+    append(roleGroup, 'h2', 'settings-label', '按钮独立配色');
+    var roles = scrolling(row(roleGroup, 'settings-options rail'), 'theme-roles', 'x');
     Object.keys(theme.roles).forEach(function (role) {
       selectMark(button(roles, 'role:' + role, theme.roles[role], 'chip', function () {
         v.colorRole = role; show('role:' + role);
@@ -1386,15 +1435,15 @@
     });
     var role = v.colorRole;
     var selected = current.overrides[role];
-    append(parent, 'p', 'quiet settings-note', theme.roles[role] + '按钮 · ' +
+    append(roleGroup, 'p', 'quiet settings-note', theme.roles[role] + '按钮 · ' +
       (selected ? theme.colors[selected][0] : '跟随全局（' + theme.colors[current.accent][0] + '）'));
-    palette(parent, 'role-color', selected, true, function (id) {
+    palette(roleGroup, 'role-color', selected, true, function (id) {
       var overrides = Object.assign({}, current.overrides);
       if (id) overrides[role] = id;
       else delete overrides[role];
       saveTheme(v, { overrides: overrides });
     });
-    if (Object.keys(current.overrides).length) button(row(parent, 'actions'), 'reset-roles', '所有按钮跟随全局', 'chip', function () {
+    if (Object.keys(current.overrides).length) button(row(roleGroup, 'actions'), 'reset-roles', '所有按钮跟随全局', 'chip', function () {
       saveTheme(v, { overrides: {} });
     });
     if (v.themeError) append(parent, 'p', 'notice-inline', v.themeError).setAttribute('role', 'alert');
@@ -1414,38 +1463,43 @@
     });
     var pane = scrolling(append(layout, 'section', 'settings-content'), 'settings-content', 'y');
     append(pane, 'h2', 'page-title', settingsSections[section]);
-    var actions;
+    var actions, group;
     if (section === 'sources') {
-      append(pane, 'p', 'quiet settings-note', sources.status === 'ready' ?
+      group = append(pane, 'section', 'settings-group');
+      append(group, 'p', 'quiet settings-note', sources.status === 'ready' ?
         info([sources.active && '当前片单 · ' + sourceName(sources.active), '已启用 ' + sources.enabled.length + ' 个播放源']) :
         sources.error || '正在读取来源…');
-      actions = row(pane, 'actions');
+      actions = row(group, 'actions');
       button(actions, 'settings-catalog', '选择或添加片单', 'pill primary', openDrawer).setAttribute('aria-haspopup', 'dialog');
       button(actions, 'settings-playback', '管理播放源', 'pill', function () { openDrawer('playback'); }).setAttribute('aria-haspopup', 'dialog');
     } else if (section === 'accounts') {
-      append(pane, 'p', 'quiet settings-note', '在王二小网盘配置中管理账号和授权。');
-      button(row(pane, 'actions'), 'settings-wex', '打开网盘账号', 'pill primary', function () { openNative('wexSetup', {}); });
+      group = append(pane, 'section', 'settings-group');
+      append(group, 'p', 'quiet settings-note', '在王二小网盘配置中管理账号和授权。');
+      button(row(group, 'actions'), 'settings-wex', '打开网盘账号', 'pill primary', function () { openNative('wexSetup', {}); });
     } else if (section === 'appearance') appearance(v, pane);
     else {
-      append(pane, 'h2', 'settings-label', 'TVPro 版本');
-      append(pane, 'p', 'quiet settings-note installed-version', installedLabel());
-      button(row(pane, 'actions'), 'check-update', '检查更新', 'pill', function () { openRelease(true); }).setAttribute('aria-haspopup', 'dialog');
-      append(pane, 'h2', 'settings-label', '片单缓存');
-      busy(append(pane, 'p', 'quiet settings-note', v.cacheError || (v.cacheBytes == null ? '正在读取缓存大小…' : '已占用 ' + formatBytes(v.cacheBytes))), v.cacheStatus === 'loading');
-      actions = row(pane, 'actions');
+      var versionGroup = append(pane, 'section', 'settings-group');
+      append(versionGroup, 'h2', 'settings-label', 'TVPro 版本');
+      append(versionGroup, 'p', 'quiet settings-note installed-version', installedLabel());
+      button(row(versionGroup, 'actions'), 'check-update', '检查更新', 'pill', function () { openRelease(true); }).setAttribute('aria-haspopup', 'dialog');
+      var cacheGroup = append(pane, 'section', 'settings-group');
+      append(cacheGroup, 'h2', 'settings-label', '片单缓存');
+      busy(append(cacheGroup, 'p', 'quiet settings-note', v.cacheError || (v.cacheBytes == null ? '正在读取缓存大小…' : '已占用 ' + formatBytes(v.cacheBytes))), v.cacheStatus === 'loading');
+      actions = row(cacheGroup, 'actions');
       button(actions, 'cache-clear', v.clearing ? '正在清理…' : '清理缓存', 'chip', function () {
         if (!v.clearing) { v.confirmCache = true; show('cache-cancel'); window.TVProUI.reveal(screen.querySelector('.settings-content .state')); }
       }).setAttribute('aria-disabled', String(!!v.clearing));
       if (v.cacheError) button(actions, 'cache-retry', '重新读取', 'chip', function () { readCache(v); show(); });
       if (v.confirmCache) {
-        var confirm = stateBlock(pane, '清理片单缓存？', '播放历史、收藏、追剧和网盘账号会保留。');
+        var confirm = stateBlock(cacheGroup, '清理片单缓存？', '播放历史、收藏、追剧和网盘账号会保留。');
         actions = row(confirm, 'actions');
         button(actions, 'cache-cancel', '取消', 'chip', function () { v.confirmCache = false; show('cache-clear'); });
         button(actions, 'cache-confirm', '确认清理', 'chip', function () { clearCache(v); });
       }
-      if (v.cacheAck) append(pane, 'p', v.cacheFailed ? 'notice-inline' : 'quiet settings-note', v.cacheAck).setAttribute('role', 'status');
-      append(pane, 'h2', 'settings-label', '高级设置');
-      button(row(pane, 'actions'), 'settings-native', '打开原生设置', 'pill', function () { openNative('openFeature', { feature: 'settings' }); });
+      if (v.cacheAck) append(cacheGroup, 'p', v.cacheFailed ? 'notice-inline' : 'quiet settings-note', v.cacheAck).setAttribute('role', 'status');
+      var nativeGroup = append(pane, 'section', 'settings-group');
+      append(nativeGroup, 'h2', 'settings-label', '高级设置');
+      button(row(nativeGroup, 'actions'), 'settings-native', '打开原生设置', 'pill', function () { openNative('openFeature', { feature: 'settings' }); });
     }
   }
 
@@ -2203,6 +2257,11 @@
     }
     renderLines(v, all);
     renderEpisodes(v);
+    if (ui.meta) {
+      var d = v.data || {}, item = v.item;
+      var verified = v.line && v.line.verifiedQuality ? '实测 ' + v.line.verifiedQuality : '';
+      renderMetaPills(ui.meta, [d.meta || item.meta, d.remarks || item.remarks, verified]);
+    }
     var selected = findEpisode(v.line, v.episodeKey, v.episodeName);
     var label = '查看线路';
     if (selected) {
@@ -2238,7 +2297,8 @@
     if (view !== v || !v.ui) return;
     var ui = v.ui, d = v.data || {}, item = v.item;
     text(ui.title, nameOf(item.title ? item : d));
-    text(ui.meta, info([d.meta || item.meta, d.remarks || item.remarks]));
+    var verified = v.line && v.line.verifiedQuality ? '实测 ' + v.line.verifiedQuality : '';
+    renderMetaPills(ui.meta, [d.meta || item.meta, d.remarks || item.remarks, verified]);
     text(ui.synopsis, textValue(d.description || item.description || v.supplement && v.supplement.description));
     var imageData = d;
     if (!d.poster && !item.poster && v.supplement && v.supplement.poster) imageData = v.supplement;
@@ -2265,9 +2325,19 @@
       var ui = v.ui = {};
       var section = ui.section = append(screen, 'article', 'detail');
       ui.intro = append(section, 'div', 'detail-intro');
+      var topBar = row(ui.intro, 'detail-top-bar');
+      ui.back = button(topBar, 'detail-back', '', 'pill glass-back', back);
+      var backIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      backIcon.setAttribute('viewBox', '0 0 24 24');
+      backIcon.setAttribute('aria-hidden', 'true');
+      var backPath = document.createElementNS(backIcon.namespaceURI, 'path');
+      backPath.setAttribute('d', 'M15 18l-6-6 6-6');
+      backIcon.appendChild(backPath);
+      ui.back.appendChild(backIcon);
+      append(ui.back, 'span', '', '返回');
       var head = append(ui.intro, 'div', 'feature');
       ui.title = append(head, 'h1');
-      ui.meta = append(head, 'p', 'metadata');
+      ui.meta = append(head, 'div', 'metadata');
       ui.synopsis = append(head, 'p', 'synopsis');
       var actions = row(head, 'actions detail-actions');
       ui.main = button(actions, 'detail-main', '查看线路', 'pill primary', function () {
@@ -2296,7 +2366,6 @@
       });
       ui.follow = button(actions, 'follow', '追剧', 'pill follow', function () { setFollow(v, !!(v.item.followed || v.data && v.data.followed)); });
       ui.original = button(actions, 'detail-origin', '切回原片单', 'pill', function () { chooseSource('select', { id: v.origin }, false); });
-      ui.back = button(actions, 'detail-back', '返回', 'pill', back);
       ui.metadataError = append(head, 'p', 'quiet');
       var recovery = row(head, 'actions');
       ui.metaRetry = button(recovery, 'meta-retry', '重读片单资料', 'chip', function () { readDetail(v); });
@@ -2375,19 +2444,30 @@
     if (focusIndex) return focusIndex;
     var nodes = keyed(modal ? overlay : surface);
     var map = focusIndex = { nodes: nodes, keys: new Map(), indices: new Map(), cells: new Map(),
-      rows: [], groups: [], activeGroup: null, groupIndices: new Map() };
+      rows: [], groups: [], activeGroup: null, groupIndices: new Map(),
+      navs: [], navIndices: new Map(), activeNav: null, updateBadge: null };
     var previous = null, current, columns;
     nodes.forEach(function (node, i) {
       map.keys.set(node.getAttribute('data-key'), node);
       map.indices.set(node, i);
       if (modal) return;
+      if (node === updateBadge) {
+        map.updateBadge = node;
+        return;
+      }
+      if (topbar.contains(node)) {
+        map.navIndices.set(node, map.navs.length);
+        map.navs.push(node);
+        if (node.getAttribute('aria-current') === 'page') map.activeNav = node;
+        return;
+      }
       if (node.classList.contains('group')) {
         map.groupIndices.set(node, map.groups.length);
         map.groups.push(node);
         if (node.getAttribute('aria-pressed') === 'true') map.activeGroup = node;
         return;
       }
-      var owner = topbar.contains(node) || node === updateBadge && !topbar.hidden ? topbar : node.closest('[data-row]') || node.parentElement;
+      var owner = node.closest('[data-row]') || node.parentElement;
       if (owner !== previous) {
         columns = owner.classList.contains('grid') ? (view.kind === 'category' ? 4 : 5) :
           owner.classList.contains('line-grid') || owner.classList.contains('feature-grid') ? 4 :
@@ -2432,7 +2512,7 @@
   }
 
   function isHomeAnchor(node) {
-    return view.kind === 'home' && (topbar.contains(node) || !!node.closest('.hero, .hero-empty'));
+    return view.kind === 'home' && !!node.closest('.hero, .hero-empty');
   }
 
   function homeTop() {
@@ -2488,7 +2568,9 @@
     if (!stable) screen.textContent = '';
     topbar.hidden = v.kind === 'detail';
     document.body.className = v.kind;
-    var tab = v.kind === 'folder' ? 'search' : ['library','files','cast','settings'].indexOf(v.kind) >= 0 ? 'more' : v.kind;
+    var tab = v.kind === 'folder' ? 'search' :
+      v.kind === 'library' && (v.section === 'keep' || v.section === 'history') ? v.section :
+      ['library','files','cast','settings'].indexOf(v.kind) >= 0 ? 'more' : v.kind;
     Array.prototype.forEach.call(topbar.querySelectorAll('.nav'), function (b) {
       if (b.getAttribute('data-key') === 'nav-' + tab) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
@@ -2516,6 +2598,7 @@
   }
 
   function push(v) {
+    sidebarReturn = null;
     cancelPresentation();
     remember(view);
     if (view.kind === 'search') cancelSuggestions(view);
@@ -2525,6 +2608,7 @@
   }
 
   function openTab(kind) {
+    sidebarReturn = null;
     if (view === tabs[kind]) {
       if (kind === 'home') { homeTop(); focusKey('feature-main'); }
       return;
@@ -2538,6 +2622,32 @@
     if (kind === 'home') { view.focus = null; view.scroll.screen = [0, 0]; }
     show(kind === 'home' ? 'feature-main' : '');
     if (kind === 'home') homeTop();
+  }
+
+  function openSidebarNav(id) {
+    sidebarReturn = null;
+    if (id === 'sources') { openDrawer(); return; }
+    if (id === 'live') {
+      openNative('openFeature', { feature: 'live' }, function (error) { if (error) toast(error); });
+      return;
+    }
+    if (id === 'keep' || id === 'history') {
+      if (view.kind === 'library' && view.section === id) {
+        screen.scrollTop = 0;
+        restoreFocus(view);
+        return;
+      }
+      cancelPresentation();
+      stopDiscovery();
+      remember(view);
+      if (view.kind === 'search') cancelSuggestions(view);
+      stack = [tabs.home];
+      view = page('library');
+      view.section = id;
+      show();
+      return;
+    }
+    openTab(id);
   }
 
   function openDetail(item, resumeTarget) {
@@ -2751,6 +2861,7 @@
       return true;
     }
     if (!stack.length) return false;
+    sidebarReturn = null;
     if (view.kind === 'detail') stopDiscovery();
     remember(view);
     if (view.kind === 'search') cancelSuggestions(view);
@@ -2828,23 +2939,66 @@
       var pos = map.indices.get(origin);
       return map.nodes[Math.max(0, Math.min((pos == null ? -1 : pos) + offset, map.nodes.length - 1))];
     }
-    var group = map.groupIndices.get(origin);
-    var activeGroup = map.activeGroup || map.groups[0];
-    if (view.kind === 'search' && dir === 'up' && origin.classList.contains('suggestion')) return map.keys.get('query');
-    if (group != null) {
-      if (dir === 'up') return map.groups[group - 1] || map.keys.get(view.kind === 'settings' ? 'nav-more' : 'nav-category');
-      if (dir === 'down') return map.groups[group + 1];
-      if (dir === 'right' && map.rows[1]) return byAttr(map.rows[1], 'aria-pressed', 'true') || map.rows[1][0];
+    var activeNav = map.activeNav || map.navs[0] || null;
+    var activeGroup = map.activeGroup || map.groups[0] || null;
+    if (origin === map.updateBadge) {
+      if (dir === 'down') return (map.rows[0] && map.rows[0][0]) || activeGroup || activeNav;
+      if (dir === 'left') {
+        var topRow = map.rows[0];
+        return (topRow && topRow[topRow.length - 1]) || activeGroup || activeNav;
+      }
       return null;
     }
-    if (activeGroup && dir === 'down' && topbar.contains(origin)) return activeGroup;
+    var navIdx = map.navIndices.get(origin);
+    if (navIdx != null) {
+      if (dir === 'up') return map.navs[navIdx - 1] || null;
+      if (dir === 'down') return map.navs[navIdx + 1] || null;
+      if (dir === 'right') {
+        if (sidebarReturn && sidebarReturn.view === view && surface.contains(sidebarReturn.node) &&
+          !topbar.contains(sidebarReturn.node) && !sidebarReturn.node.disabled && !sidebarReturn.node.closest('[hidden]')) {
+          var ret = sidebarReturn.node;
+          sidebarReturn = null;
+          return ret;
+        }
+        sidebarReturn = null;
+        return activeGroup || (map.rows[0] && map.rows[0][0]) || map.updateBadge || null;
+      }
+      return null;
+    }
+    var group = map.groupIndices.get(origin);
+    if (view.kind === 'search' && dir === 'up' && origin.classList.contains('suggestion')) return map.keys.get('query');
+    if (group != null) {
+      if (dir === 'up') return map.groups[group - 1] || map.updateBadge || null;
+      if (dir === 'down') return map.groups[group + 1] || null;
+      if (dir === 'left') {
+        if (activeNav) sidebarReturn = { view: view, node: origin };
+        return activeNav;
+      }
+      if (dir === 'right' && map.rows[0]) return byAttr(map.rows[0], 'aria-pressed', 'true') || map.rows[0][0];
+      return null;
+    }
     var cell = map.cells.get(origin);
     if (!cell) return map.nodes[0];
-    if (dir === 'left' || dir === 'right') {
-      return map.rows[cell[0]][cell[1] + offset] || (dir === 'left' && !topbar.contains(origin) && activeGroup);
+    if (dir === 'left') {
+      if (cell[1] > 0) return map.rows[cell[0]][cell[1] - 1];
+      if (activeGroup) return activeGroup;
+      if (activeNav) sidebarReturn = { view: view, node: origin };
+      return activeNav;
     }
-    var next = map.rows[cell[0] + offset];
-    return next && next[Math.min(cell[1], next.length - 1)];
+    if (dir === 'right') {
+      if (cell[1] + 1 < map.rows[cell[0]].length) return map.rows[cell[0]][cell[1] + 1];
+      if (cell[0] === 0 && map.updateBadge) return map.updateBadge;
+      return null;
+    }
+    if (dir === 'up') {
+      if (cell[0] > 0) {
+        var prev = map.rows[cell[0] - 1];
+        return prev[Math.min(cell[1], prev.length - 1)];
+      }
+      return map.updateBadge || null;
+    }
+    var next = map.rows[cell[0] + 1];
+    return next ? next[Math.min(cell[1], next.length - 1)] : null;
   }
 
   function keyName(event) {
@@ -2923,7 +3077,7 @@
   });
   overlay.addEventListener('click', function (e) { if (e.target === overlay) closeDrawer(); });
   Array.prototype.forEach.call(topbar.querySelectorAll('.nav'), function (b) {
-    b.onclick = function () { openTab(b.getAttribute('data-key').slice(4)); };
+    b.onclick = function () { openSidebarNav(b.getAttribute('data-key').slice(4)); };
   });
   resetResources();
   syncRelease(false);

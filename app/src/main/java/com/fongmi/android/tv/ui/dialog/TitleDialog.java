@@ -15,6 +15,7 @@ import com.fongmi.android.tv.databinding.DialogTitleBinding;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.ui.adapter.TitleAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
+import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
 
 public final class TitleDialog extends BaseBottomSheetDialog implements TitleAdapter.OnClickListener {
@@ -64,11 +65,21 @@ public final class TitleDialog extends BaseBottomSheetDialog implements TitleAda
 
     @Override
     protected boolean transparent() {
-        return !Util.isLeanback();
+        return true;
     }
 
     @Override
     protected boolean stableOverlay() {
-        return !Util.isLeanback();
+        return true;
+    }
+
+    @Override
+    protected int getLeanbackSheetWidth() {
+        return Math.min(ResUtil.dp2px(480), Math.round(ResUtil.getScreenWidth(requireContext()) * 0.50f));
+    }
+
+    @Override
+    protected int getLeanbackSheetBottomInset() {
+        return ResUtil.dp2px(48);
     }
 }

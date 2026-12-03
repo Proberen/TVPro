@@ -7,6 +7,8 @@ import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+import androidx.core.widget.ImageViewCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.media3.ui.SubtitleView;
@@ -65,7 +67,14 @@ public final class SubtitleDialog extends BaseBottomSheetDialog {
     @Override
     protected void initView() {
         int count = binding.getRoot().getChildCount();
-        if (isFull()) for (int i = 0; i < count; i++) ((ImageView) binding.getRoot().getChildAt(i)).getDrawable().setTint(MDColor.WHITE);
+        if (isFull()) {
+            var tint = Util.isLeanback() ? ContextCompat.getColorStateList(requireContext(), com.fongmi.android.tv.R.color.selector_control_sheet_text) : null;
+            for (int i = 0; i < count; i++) {
+                ImageView icon = (ImageView) binding.getRoot().getChildAt(i);
+                if (tint != null) ImageViewCompat.setImageTintList(icon, tint);
+                else icon.getDrawable().setTint(MDColor.WHITE);
+            }
+        }
     }
 
     @Override
@@ -151,6 +160,9 @@ public final class SubtitleDialog extends BaseBottomSheetDialog {
     @Override
     public void onResume() {
         super.onResume();
-        getDialog().getWindow().setLayout(ResUtil.dp2px(isFull() ? 232 : 216), -1);
+        if (getDialog() != null && getDialog().getWindow() != null) {
+            getDialog().getWindow().setLayout(ResUtil.dp2px(isFull() ? 232 : 216), -1);
+            if (isFull()) PlayerGlassWindow.apply(getDialog().getWindow());
+        }
     }
 }

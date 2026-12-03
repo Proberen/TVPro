@@ -6,13 +6,12 @@
     android:layout_width="match_parent"
     android:layout_height="48dp"
     android:layout_marginBottom="8dp"
-    android:addStatesFromChildren="true"
-    android:background="@drawable/selector_player_child_sheet_button"
+    android:background="@drawable/shape_player_osd_row"
     android:clickable="true"
     android:descendantFocusability="afterDescendants"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="12dp"
+    android:paddingStart="14dp"
     android:paddingEnd="8dp">
 
     <com.google.android.material.textview.MaterialTextView
@@ -21,10 +20,11 @@
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:ellipsize="end"
+        android:fontFamily="sans-serif-medium"
         android:singleLine="true"
-        android:textColor="@color/guanying_text"
+        android:textColor="@color/tvpro_glass_text"
         android:textSize="15sp"
-        tools:text="Playback params" />
+        tools:text="播放参数" />
 
     <androidx.appcompat.widget.AppCompatImageButton
         android:id="@+id/visible"
@@ -36,6 +36,7 @@
         android:padding="8dp"
         android:scaleType="center"
         android:src="@drawable/ic_player_button_visible"
-        app:tint="@color/guanying_focus" />
+        android:stateListAnimator="@animator/player_action_press"
+        app:tint="@color/selector_control_sheet_text" />
 
 </androidx.appcompat.widget.LinearLayoutCompat>

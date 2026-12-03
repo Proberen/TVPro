@@ -30,7 +30,6 @@ import androidx.fragment.app.FragmentActivity;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.codec.CodecCapabilityInspector;
-import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
@@ -50,6 +49,7 @@ public final class CodecCapabilityDialog {
 
     private final boolean tvPlayer;
     private final FragmentActivity activity;
+    private final Context textContext;
     private final PlayerManager player;
     private LinearLayout list;
     private MaterialButton current;
@@ -63,8 +63,9 @@ public final class CodecCapabilityDialog {
     private int mode = MODE_CURRENT;
 
     private CodecCapabilityDialog(FragmentActivity activity, PlayerManager player) {
-        this.tvPlayer = Util.isLeanback() && activity instanceof VideoActivity;
+        this.tvPlayer = LightDialog.isPlayerPanel(activity);
         this.activity = activity;
+        this.textContext = LightDialog.playerTextContext(activity);
         this.player = player;
     }
 
@@ -73,7 +74,7 @@ public final class CodecCapabilityDialog {
     }
 
     private void show() {
-        dialog = LightDialog.create(activity, activity.getString(R.string.codec_capability_title), createContent(), activity.getString(R.string.codec_capability_copy), v -> copy(), activity.getString(R.string.dialog_negative), null);
+        dialog = LightDialog.create(activity, textContext.getString(R.string.codec_capability_title), createContent(), textContext.getString(R.string.codec_capability_copy), v -> copy(), textContext.getString(R.string.dialog_negative), null);
         update(true);
         dialog.show();
         applySize();
@@ -95,7 +96,7 @@ public final class CodecCapabilityDialog {
         search = new EditText(activity);
         search.setSingleLine(true);
         search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        search.setHint(R.string.codec_capability_search);
+        search.setHint(textContext.getString(R.string.codec_capability_search));
         search.setTextSize(14);
         search.setTextColor(tvPlayer ? TV_TEXT : Color.parseColor("#202124"));
         search.setHintTextColor(tvPlayer ? TV_MUTED : Color.parseColor("#7A7F85"));
@@ -163,7 +164,7 @@ public final class CodecCapabilityDialog {
     private MaterialButton tab(int text, View.OnClickListener listener) {
         MaterialButton button = new MaterialButton(activity);
         button.setAllCaps(false);
-        button.setText(text);
+        button.setText(textContext.getString(text));
         button.setTextSize(13);
         button.setSingleLine(true);
         button.setEllipsize(TextUtils.TruncateAt.END);
@@ -395,8 +396,8 @@ public final class CodecCapabilityDialog {
         if (TextUtils.isEmpty(text)) return;
         ClipboardManager manager = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
         if (manager == null) return;
-        manager.setPrimaryClip(ClipData.newPlainText(activity.getString(R.string.codec_capability_title), text));
-        Notify.show(R.string.copied);
+        manager.setPrimaryClip(ClipData.newPlainText(textContext.getString(R.string.codec_capability_title), text));
+        Notify.show(textContext.getString(R.string.copied));
     }
 
     private void applySize() {

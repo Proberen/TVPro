@@ -21,6 +21,7 @@ import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.ui.adapter.DanmakuAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.FileChooser;
+import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
 
 public final class DanmakuDialog extends BaseBottomSheetDialog implements DanmakuAdapter.OnClickListener {
@@ -127,6 +128,16 @@ public final class DanmakuDialog extends BaseBottomSheetDialog implements Danmak
     @Override
     protected boolean stableOverlay() {
         return true;
+    }
+
+    @Override
+    protected int getLeanbackSheetWidth() {
+        return Math.min(ResUtil.dp2px(500), Math.round(ResUtil.getScreenWidth(requireContext()) * 0.52f));
+    }
+
+    @Override
+    protected int getLeanbackSheetBottomInset() {
+        return ResUtil.dp2px(48);
     }
 
     private final ActivityResultLauncher<Intent> launcher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {

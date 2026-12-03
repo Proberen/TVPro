@@ -2,7 +2,7 @@
   'use strict';
 
   var colors = {
-    'warm-ivory': ['暖象牙', '#F4EFE6', '#1E222B'],
+    'warm-ivory': ['暖象牙', '#F5F6FA', '#161B26'],
     'cyan-tech': ['科技青', '#38BDF8', '#0369A1'],
     'amber-cinema': ['影院琥珀', '#E8A849', '#914D06'],
     'emerald-signal': ['翡翠绿', '#34D399', '#047857'],
@@ -22,6 +22,7 @@
     var root = document.documentElement;
     var overrides = {};
     root.setAttribute('data-theme', light ? 'light' : 'dark');
+    root.setAttribute('data-accent', accent);
     root.style.setProperty('--accent', colors[accent][light ? 2 : 1]);
     Object.keys(roles).forEach(function (role) {
       var id = value.overrides && value.overrides[role];

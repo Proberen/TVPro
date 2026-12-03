@@ -57,11 +57,23 @@ public final class LineSwitchDialog extends Dialog {
         panel.addView(all);
         setContentView(panel);
         Window window = getWindow();
-        window.setBackgroundDrawableResource(android.R.color.transparent);
-        window.setDimAmount(0.22f);
-        window.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        window.setLayout(Math.min(ResUtil.dp2px(360), ResUtil.getScreenWidth()), ViewGroup.LayoutParams.MATCH_PARENT);
-        window.setFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+        if (window != null) {
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setDimAmount(0.22f);
+            int inset = ResUtil.dp2px(18);
+            int width = Math.min(ResUtil.dp2px(380), Math.max(ResUtil.dp2px(280), ResUtil.getScreenWidth() - inset * 2));
+            int height = Math.max(ResUtil.dp2px(280), ResUtil.getScreenHeight() - inset * 2);
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.width = width;
+            lp.height = height;
+            lp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+            lp.x = inset;
+            lp.y = 0;
+            window.setAttributes(lp);
+            window.setLayout(width, height);
+            window.setFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+            PlayerGlassWindow.apply(window);
+        }
         setCanceledOnTouchOutside(true);
         setOnKeyListener((dialog, code, event) -> {
             if (code != KeyEvent.KEYCODE_DPAD_LEFT) return false;
@@ -93,16 +105,16 @@ public final class LineSwitchDialog extends Dialog {
         row.setFocusable(true);
         row.setSingleLine();
         row.setText(text);
-        row.setTextColor(ContextCompat.getColorStateList(getContext(), R.color.selector_tvpro_hud_text));
+        row.setTextColor(ContextCompat.getColorStateList(getContext(), R.color.selector_control_sheet_text));
         row.setEllipsize(TextUtils.TruncateAt.END);
-        row.setTextSize(16);
+        row.setTextSize(15);
         row.setGravity(Gravity.CENTER_VERTICAL);
         int inset = ResUtil.dp2px(16);
         row.setPadding(inset, 0, inset, 0);
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, ResUtil.dp2px(46));
         size.topMargin = ResUtil.dp2px(8);
         row.setLayoutParams(size);
-        row.setBackgroundResource(R.drawable.selector_tvpro_hud_action);
+        row.setBackgroundResource(R.drawable.selector_control_sheet_button);
         row.setOnClickListener(v -> click.run());
         return row;
     }

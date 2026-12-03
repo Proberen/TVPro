@@ -186,6 +186,10 @@ public final class DanmakuSettingDialog {
             overlay.setOnClickListener(view -> dismiss());
             binding.getRoot().setClickable(true);
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(getWidth(), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
+            if (Util.isLeanback()) {
+                int inset = ResUtil.dp2px(18);
+                params.setMargins(0, inset, inset, inset);
+            }
             overlay.addView(binding.getRoot(), params);
             return overlay;
         }
@@ -216,6 +220,7 @@ public final class DanmakuSettingDialog {
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
             WindowCompat.setDecorFitsSystemWindows(window, false);
             window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+            PlayerGlassWindow.apply(window);
             Util.hideSystemUI(window);
         }
     }

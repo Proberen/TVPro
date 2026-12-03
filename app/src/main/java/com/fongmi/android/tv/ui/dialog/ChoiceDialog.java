@@ -189,12 +189,13 @@ public final class ChoiceDialog extends DialogFragment {
         boolean land = ResUtil.isLand(requireContext());
         params.width = (int) (ResUtil.getScreenWidth(requireContext()) * (land ? 0.52f : 0.9f));
         params.height = WindowManager.LayoutParams.WRAP_CONTENT;
-        params.dimAmount = playerPanel ? 0.36f : 0.58f;
+        params.dimAmount = playerPanel ? 0.24f : 0.58f;
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.getDecorView().setPadding(0, 0, 0, 0);
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         window.setAttributes(params);
         window.setLayout(params.width, params.height);
+        if (playerPanel) PlayerGlassWindow.apply(window);
         window.getDecorView().post(this::focusSelectedItem);
     }
 
@@ -257,7 +258,7 @@ public final class ChoiceDialog extends DialogFragment {
         button.setInsetTop(0);
         button.setInsetBottom(0);
         button.setStrokeWidth(dp(1));
-        button.setCornerRadius(dp(6));
+        button.setCornerRadius(dp(playerPanel ? 14 : 6));
         if (playerPanel) LightDialog.stylePlayerButton(button);
         setItemEnabled(button, position);
         button.setText(itemText(position));
@@ -396,7 +397,7 @@ public final class ChoiceDialog extends DialogFragment {
         button.setMinHeight(dp(40));
         button.setInsetTop(0);
         button.setInsetBottom(0);
-        button.setCornerRadius(dp(6));
+        button.setCornerRadius(dp(playerPanel ? 14 : 6));
         button.setFocusable(true);
         button.setFocusableInTouchMode(Util.isLeanback());
         LightDialog.styleActionButton(button, primary, playerPanel, requireContext());

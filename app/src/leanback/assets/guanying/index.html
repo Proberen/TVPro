@@ -15,13 +15,41 @@
         <svg viewBox="0 0 56 40" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true">
           <path d="M6 14v-3a5 5 0 0 1 5-5h7m20 0h7a5 5 0 0 1 5 5v3m0 12v3a5 5 0 0 1-5 5h-7m-20 0h-7a5 5 0 0 1-5-5v-3" stroke-width="3.6"/>
           <path d="M23 20h10" stroke-width="2.7" opacity=".68"/>
-        </svg><span>TVPro</span>
+        </svg><span class="brand-label">TVPro</span>
       </span>
       <nav aria-label="主导航">
-        <button type="button" class="nav" data-key="nav-home">首页</button>
-        <button type="button" class="nav" data-key="nav-category">分类</button>
-        <button type="button" class="nav" data-key="nav-search">搜索</button>
-        <button type="button" class="nav" data-key="nav-more">更多</button>
+        <button type="button" class="nav" data-key="nav-home" aria-label="首页">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5V20a1.5 1.5 0 0 1-1.5 1.5h-4.5v-6.5h-6v6.5H4.5A1.5 1.5 0 0 1 3 20z"/></svg>
+          <span class="nav-label">首页</span>
+        </button>
+        <button type="button" class="nav" data-key="nav-category" aria-label="分类">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>
+          <span class="nav-label">分类</span>
+        </button>
+        <button type="button" class="nav" data-key="nav-search" aria-label="搜索">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>
+          <span class="nav-label">搜索</span>
+        </button>
+        <button type="button" class="nav" data-key="nav-keep" aria-label="收藏">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5l-1.45-1.32C5.4 14.52 2 11.44 2 7.65 2 4.65 4.35 2.5 7.25 2.5c1.7 0 3.34.82 4.25 2.08h1c.91-1.26 2.55-2.08 4.25-2.08C19.65 2.5 22 4.65 22 7.65c0 3.79-3.4 6.87-8.55 11.54z"/></svg>
+          <span class="nav-label">收藏</span>
+        </button>
+        <button type="button" class="nav" data-key="nav-history" aria-label="历史">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 5.5v4h4M12 7.5v4.5l3 2"/></svg>
+          <span class="nav-label">历史</span>
+        </button>
+        <button type="button" class="nav" data-key="nav-live" aria-label="直播">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="13.5" rx="2.5"/><path d="M8.5 21h7M10 9.5l5 2.75-5 2.75z"/></svg>
+          <span class="nav-label">直播</span>
+        </button>
+        <button type="button" class="nav" data-key="nav-sources" aria-label="片源" aria-haspopup="dialog">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4.2l2 2.5H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span class="nav-label">片源</span>
+        </button>
+        <button type="button" class="nav" data-key="nav-more" aria-label="更多">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4m5 0h7M4 12h10m5 0h1M4 17h3m5 0h8"/><circle cx="10.5" cy="7" r="1.75"/><circle cx="16.5" cy="12" r="1.75"/><circle cx="9.5" cy="17" r="1.75"/></svg>
+          <span class="nav-label">更多</span>
+        </button>
       </nav>
     </header>
     <button type="button" id="update-badge" class="chip" data-key="update-badge" aria-haspopup="dialog" hidden>有新版本</button>

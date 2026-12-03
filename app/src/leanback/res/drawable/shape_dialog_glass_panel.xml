@@ -1,6 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="@color/guanying_surface_overlay" />
-    <corners android:radius="22dp" />
-    <stroke android:width="1dp" android:color="@color/guanying_outline" />
-</shape>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:angle="270"
+                android:endColor="@color/tvpro_player_glass"
+                android:startColor="@color/tvpro_player_raised" />
+            <stroke
+                android:width="1dp"
+                android:color="@color/tvpro_player_border" />
+        </shape>
+    </item>
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="23dp" />
+            <gradient
+                android:angle="270"
+                android:centerColor="#08FFFFFF"
+                android:centerY="0.25"
+                android:endColor="#00FFFFFF"
+                android:startColor="#30FFFFFF" />
+        </shape>
+    </item>
+</layer-list>

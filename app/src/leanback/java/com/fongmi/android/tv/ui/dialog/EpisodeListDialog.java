@@ -88,6 +88,7 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
 
     @Override
     protected void initView() {
+        binding.getRoot().setClipToOutline(true);
         panelWidth = getPanelWidth();
         setRecyclerView();
         if (flags == null || flags.isEmpty()) return;
@@ -130,7 +131,7 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
     }
 
     private int getEpisodeContentWidth() {
-        return panelWidth - ResUtil.dp2px(40);
+        return panelWidth - ResUtil.dp2px(44);
     }
 
     private void setEpisodes(Flag flag) {
@@ -283,6 +284,7 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             window.setDimAmount(0f);
+            PlayerGlassWindow.apply(window);
         }
         return dialog;
     }
@@ -296,23 +298,25 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
             dismiss();
             return;
         }
-        clearParentPaddingAndFillHeight();
+        int inset = ResUtil.dp2px(18);
+        int panelHeight = Math.max(ResUtil.dp2px(300), ResUtil.getScreenHeight(requireContext()) - inset * 2);
+        clearParentPaddingAndFillHeight(panelHeight);
         WindowManager.LayoutParams params = window.getAttributes();
         params.width = panelWidth;
-        params.height = WindowManager.LayoutParams.MATCH_PARENT;
-        params.gravity = Gravity.END | Gravity.BOTTOM;
-        params.x = 0;
+        params.height = panelHeight;
+        params.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        params.x = inset;
         params.y = 0;
         window.setAttributes(params);
+        PlayerGlassWindow.apply(window);
     }
 
-    private void clearParentPaddingAndFillHeight() {
+    private void clearParentPaddingAndFillHeight(int targetHeight) {
         View view = binding.getRoot();
-        int screenHeight = ResUtil.getScreenHeight(requireContext());
-        fillHeight(view, screenHeight);
+        fillHeight(view, targetHeight);
         while (view.getParent() instanceof View parent) {
             if (parent instanceof ViewGroup group) group.setPadding(0, 0, 0, 0);
-            fillHeight(parent, screenHeight);
+            fillHeight(parent, targetHeight);
             view = parent;
         }
     }

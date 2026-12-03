@@ -27,6 +27,14 @@ public abstract class BaseAlertDialog extends DialogFragment {
         return dialog;
     }
 
+    @Override
+    public void onStart() {
+        super.onStart();
+        if (getDialog() != null && LightDialog.isPlayerPanel(getActivity())) {
+            PlayerGlassWindow.apply(getDialog().getWindow());
+        }
+    }
+
     protected MaterialAlertDialogBuilder builder() {
         return new MaterialAlertDialogBuilder(requireActivity());
     }

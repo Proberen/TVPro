@@ -1,37 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
 <HorizontalScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:layout_width="match_parent"
+    android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:fillViewport="true"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:fillViewport="false"
+    android:overScrollMode="never"
     android:scrollbars="none">
 
     <LinearLayout
         android:id="@+id/container"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:padding="2dp">
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/next"
             style="@style/TVProPlayerAction"
             android:layout_marginEnd="8dp"
             android:nextFocusLeft="@id/repeat"
-            android:text="@string/play_next" />
+            android:text="@string/play_next"
+            app:drawableStartCompat="@drawable/ic_hud_next"
+            app:drawableTint="@color/selector_tvpro_hud_text" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/prev"
             style="@style/TVProPlayerAction"
             android:layout_marginEnd="8dp"
-            android:text="@string/play_prev" />
+            android:text="@string/play_prev"
+            app:drawableStartCompat="@drawable/ic_hud_prev"
+            app:drawableTint="@color/selector_tvpro_hud_text" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/episodes"
             style="@style/TVProPlayerAction"
             android:layout_marginEnd="8dp"
-            android:stateListAnimator="@animator/player_action_press"
-            android:text="@string/play_episodes" />
+            android:text="@string/play_episodes"
+            app:drawableStartCompat="@drawable/ic_hud_episodes"
+            app:drawableTint="@color/selector_tvpro_hud_text" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/discMenu"
@@ -51,14 +63,14 @@
             android:id="@+id/change2"
             style="@style/TVProPlayerAction"
             android:layout_marginEnd="8dp"
-            android:stateListAnimator="@animator/player_action_press"
-            android:text="@string/play_change" />
+            android:text="@string/play_change"
+            app:drawableStartCompat="@drawable/ic_hud_change"
+            app:drawableTint="@color/selector_tvpro_hud_text" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/tvproUpdate"
             style="@style/TVProPlayerAction"
             android:layout_marginEnd="8dp"
-            android:stateListAnimator="@animator/player_action_press"
             android:text="有新版本"
             android:visibility="gone" />
 
@@ -106,7 +118,9 @@
             style="@style/TVProPlayerAction"
             android:layout_marginEnd="8dp"
             android:fontFeatureSettings="tnum"
-            android:text="@string/play_speed" />
+            android:text="@string/play_speed"
+            app:drawableStartCompat="@drawable/ic_hud_speed"
+            app:drawableTint="@color/selector_tvpro_hud_text" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/scale"
@@ -123,14 +137,14 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/karaoke"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="12dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/player_karaoke_mode"
             android:visibility="gone" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/immersiveAudio"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="12dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/player_immersive_audio_mode"
             android:visibility="gone" />
 
@@ -139,14 +153,18 @@
             style="@style/TVProPlayerAction"
             android:layout_marginEnd="8dp"
             android:tag="3"
-            android:text="@string/play_track_text" />
+            android:text="@string/play_track_text"
+            app:drawableStartCompat="@drawable/ic_hud_subtitle"
+            app:drawableTint="@color/selector_tvpro_hud_text" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/audio"
             style="@style/TVProPlayerAction"
             android:layout_marginEnd="8dp"
             android:tag="1"
-            android:text="@string/play_track_audio" />
+            android:text="@string/play_track_audio"
+            app:drawableStartCompat="@drawable/ic_hud_audio"
+            app:drawableTint="@color/selector_tvpro_hud_text" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/video"
@@ -198,6 +216,7 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/repeat"
             style="@style/TVProPlayerAction"
+            android:layout_marginEnd="8dp"
             android:nextFocusRight="@id/next"
             android:text="@string/play_repeat" />
 
@@ -206,12 +225,16 @@
             style="@style/TVProPlayerAction"
             android:layout_marginEnd="8dp"
             android:text="@string/tvpro_player_quality"
-            android:visibility="gone" />
+            android:visibility="gone"
+            app:drawableStartCompat="@drawable/ic_hud_quality"
+            app:drawableTint="@color/selector_tvpro_hud_text" />
 
         <LinearLayout
             android:id="@+id/secondaryActions"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:clipChildren="false"
+            android:clipToPadding="false"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:visibility="gone" />
@@ -219,9 +242,10 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/moreControls"
             style="@style/TVProPlayerAction"
-            android:layout_marginStart="4dp"
             android:text="@string/tvpro_player_more"
-            android:visibility="gone" />
+            android:visibility="gone"
+            app:drawableStartCompat="@drawable/ic_hud_more"
+            app:drawableTint="@color/selector_tvpro_hud_text" />
 
     </LinearLayout>
 </HorizontalScrollView>

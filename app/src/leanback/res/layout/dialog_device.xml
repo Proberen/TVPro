@@ -5,11 +5,15 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/shape_player_child_sheet_panel"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:orientation="vertical">
 
     <androidx.appcompat.widget.LinearLayoutCompat
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="24dp"
@@ -44,8 +48,10 @@
             android:background="@drawable/selector_control_sheet_button"
             android:contentDescription="@string/remote_trust_scan_server"
             android:focusable="true"
+            android:nextFocusRight="@id/refresh"
             android:padding="10dp"
-            app:tint="@color/guanying_focus"
+            android:stateListAnimator="@animator/player_action_press"
+            app:tint="@color/selector_control_sheet_text"
             android:src="@drawable/ic_action_scan" />
 
         <androidx.appcompat.widget.AppCompatImageView
@@ -55,13 +61,15 @@
             android:background="@drawable/selector_control_sheet_button"
             android:contentDescription="@string/live_refresh"
             android:focusable="true"
+            android:nextFocusLeft="@id/scan"
             android:padding="10dp"
-            app:tint="@color/guanying_focus"
+            android:stateListAnimator="@animator/player_action_press"
+            app:tint="@color/selector_control_sheet_text"
             android:src="@drawable/ic_action_refresh" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 
-    <androidx.recyclerview.widget.RecyclerView
+    <com.fongmi.android.tv.ui.custom.CustomRecyclerView
         android:id="@+id/recycler"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -72,6 +80,7 @@
         android:paddingBottom="24dp"
         android:visibility="gone"
         app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+        app:maxHeight="260dp"
         tools:listitem="@layout/adapter_device" />
 
 </androidx.appcompat.widget.LinearLayoutCompat>

@@ -1,15 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-
-    <solid android:color="@color/guanying_surface_overlay" />
-
-    <corners android:radius="8dp" />
-
-    <padding
-        android:bottom="16dp"
-        android:left="16dp"
-        android:right="16dp"
-        android:top="16dp" />
-
-</shape>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="20dp" />
+            <gradient
+                android:angle="270"
+                android:endColor="@color/tvpro_player_glass"
+                android:startColor="@color/tvpro_player_raised" />
+            <stroke
+                android:width="1dp"
+                android:color="@color/tvpro_player_border" />
+        </shape>
+    </item>
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="19dp" />
+            <gradient
+                android:angle="270"
+                android:centerColor="#06FFFFFF"
+                android:centerY="0.3"
+                android:endColor="#00FFFFFF"
+                android:startColor="#28FFFFFF" />
+            <padding
+                android:bottom="16dp"
+                android:left="20dp"
+                android:right="20dp"
+                android:top="16dp" />
+        </shape>
+    </item>
+</layer-list>

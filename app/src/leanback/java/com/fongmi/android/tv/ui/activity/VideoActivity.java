@@ -47,6 +47,7 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.LinearLayoutCompat;
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.FragmentActivity;
 import androidx.leanback.widget.OnChildViewHolderSelectedListener;
 import androidx.leanback.widget.VerticalGridView;
@@ -54,7 +55,10 @@ import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
+import androidx.media3.common.ColorInfo;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
@@ -105,6 +109,8 @@ import com.fongmi.android.tv.player.PlayerHelper;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.PlaybackTrace;
 import com.fongmi.android.tv.player.engine.PlaySpec;
+import com.fongmi.android.tv.player.engine.PlayerEngine;
+import com.fongmi.android.tv.player.exo.PlaybackAnalyticsListener;
 import com.fongmi.android.tv.player.diagnostic.PanEndpointParser;
 import com.fongmi.android.tv.player.karaoke.KaraokeController;
 import com.fongmi.android.tv.player.karaoke.KaraokePitchTrackGenerator;
@@ -1102,7 +1108,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             if (!button.isButtonVisible()) continue;
             TextView view = new TextView(this);
             view.setTextSize(13);
-            view.setTextColor(Color.WHITE);
+            view.setTextColor(ContextCompat.getColorStateList(this, R.color.selector_control_sheet_text));
             view.setGravity(Gravity.CENTER);
             view.setMinHeight(ResUtil.dp2px(40));
             view.setMinWidth(ResUtil.dp2px(56));
@@ -1220,10 +1226,12 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     private void setDecode() {
         mBinding.control.action.decode.setText(player().getDecodeText());
+        updateHudMediaBadges();
     }
 
     private void setPlayerKernel() {
         mBinding.control.action.player.setText(player().getPlayerText());
+        updateHudMediaBadges();
     }
 
     private void setScale(int scale) {
@@ -1404,7 +1412,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void getPlayer(Flag flag, Episode episode) {
-        mBinding.widget.title.setText(getString(R.string.detail_title, mBinding.name.getText(), episode.getName()));
+        syncHudTitle(getString(R.string.detail_title, mBinding.name.getText(), episode.getName()));
         playerStartTime = System.currentTimeMillis();
         beginPlayHealth();
         String playFlag = getEpisodePlayFlag(flag, episode);
@@ -2014,6 +2022,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         App.removeCallbacks(mR1);
         mDialogReturnFocus = trigger;
         ControlDialog.create().parent(mBinding).history(mHistory).parse(isUseParse()).player(player()).speedOnly(speedOnly).show(this);
+        hideControl();
     }
 
     private boolean hasQualityOptions() {
@@ -2023,8 +2032,12 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private void openQualityOptions(View trigger) {
         mDialogReturnFocus = trigger;
         App.removeCallbacks(mR1);
-        if (mQualityAdapter.getItemCount() > 1) mQualityAdapter.showChoices(this);
-        else onTrack(C.TRACK_TYPE_VIDEO);
+        if (mQualityAdapter.getItemCount() > 1) {
+            hideControl();
+            mQualityAdapter.showChoices(this);
+        } else {
+            onTrack(C.TRACK_TYPE_VIDEO);
+        }
     }
 
     private void onSetting() {
@@ -2036,11 +2049,19 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             Notify.show(R.string.cast_not_ready);
             return;
         }
+        if (isVisible(mBinding.control.getRoot())) {
+            mDialogReturnFocus = mBinding.control.action.cast;
+            hideControl();
+        }
         CastVideo video = new CastVideo(Objects.toString(mBinding.widget.title.getText(), ""), player().getUrl(), player().getPosition(), player().getHeaders());
         CastDialog.create().history(mHistory).video(video).fm(true).show(this);
     }
 
     private void onTimer() {
+        if (isVisible(mBinding.control.getRoot())) {
+            mDialogReturnFocus = mBinding.control.action.timer;
+            hideControl();
+        }
         TimerDialog.create().show(this);
     }
 
@@ -2878,7 +2899,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mQualityAdapter.addAll(mLibraryMedia);
         setQualityVisible(false);
         mPlaybackEpisodeKey = audioQueueEpisodeKey(attempt.episode());
-        mBinding.widget.title.setText(getString(R.string.detail_title, mBinding.name.getText(), line.episodeName()));
+        syncHudTitle(getString(R.string.detail_title, mBinding.name.getText(), line.episodeName()));
         mClock.setCallback(this);
         PlaybackEventCollector.get().updateHistory(mHistory);
         syncHistory();
@@ -3507,13 +3528,16 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         PlayerSetting.putOsdDiagnostics(visible);
         mOsd.setDiagnosticsVisible(visible);
         setPlayParamsState();
+        mDialogReturnFocus = null;
         hideControl();
     }
 
     private void onPanDiagnostic() {
         if (!canRunPanDiagnostic()) return;
-        mDialogReturnFocus = mBinding.control.action.panDiagnostic;
+        mDialogReturnFocus = mBinding.control.action.moreControls.getVisibility() == View.VISIBLE
+                ? mBinding.control.action.moreControls : mBinding.control.action.panDiagnostic;
         App.removeCallbacks(mR1);
+        hideControl();
         PanNetworkDiagnosticDialog.show(this, player());
     }
 
@@ -3579,6 +3603,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
                         ? mBinding.control.action.moreControls : mBinding.control.action.lut);
             }
         });
+        if (isVisible(mBinding.lutQuick)) hideControl();
         focusLutQuickIfVisible();
     }
 
@@ -3799,6 +3824,11 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     private void onPlayerKernel() {
         if (playerKernelSwitchRefreshing) return;
+        if (isVisible(mBinding.control.getRoot()) || mDialogReturnFocus == null) {
+            mDialogReturnFocus = mBinding.control.action.moreControls.getVisibility() == View.VISIBLE
+                    ? mBinding.control.action.moreControls : mBinding.control.action.player;
+        }
+        hideControl();
         PlayerKernelDialog.show(this, player().getPlayerType(), this::switchPlayerKernel);
     }
 
@@ -3863,7 +3893,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void onTrack(View view) {
-        if (mBinding.control.action.moreControls.isShown()) mDialogReturnFocus = view;
+        mDialogReturnFocus = view;
         TrackDialog.create().type(Integer.parseInt(view.getTag().toString())).player(player()).show(this);
         hideControl();
     }
@@ -3952,6 +3982,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         }
         showTopInfo();
         setPlayParamsState();
+        syncHudTitle(mBinding.widget.title.getText());
+        updateHudMediaBadges();
         View control = mBinding.control.getRoot();
         boolean opening = !isVisible(control);
         if (opening) mBinding.control.action.tvproUpdate.setVisibility(GuanyingActivity.hasAvailableUpdate(this) ? View.VISIBLE : View.GONE);
@@ -3959,6 +3991,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         updateCustomButtonVisibility();
         if (mOsd != null) mOsd.setControlsVisible(true);
         updateLibraryControls(view).requestFocus();
+        adjustHudActionRowWidth();
         setR1Callback();
         if (opening && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled())) {
             ObjectAnimator reveal = ObjectAnimator.ofFloat(control, View.TRANSLATION_Y, ResUtil.dp2px(4), 0f);
@@ -4299,7 +4332,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (id) mHistory.replace(getHistoryKey());
         if (name) mHistory.setVodName(item.getName());
         if (name) mBinding.name.setText(item.getName());
-        if (name) mBinding.widget.title.setText(item.getName());
+        if (name) syncHudTitle(item.getName());
         if (name) updateAudioStageText();
         updateFlag(getFlag(), item.getFlags());
         if (pic) setArtwork(item.getPic());
@@ -4379,6 +4412,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         }
         refreshLyrics();
         setTrackVisible();
+        updateHudMediaBadges();
         mClock.setCallback(this);
     }
 
@@ -6094,7 +6128,157 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     protected void onSizeChanged(VideoSize size) {
         applyResizeMode(getScale());
         mBinding.widget.size.setText(player().getSizeText());
+        updateHudMediaBadges();
         recordLibrarySize(size);
+    }
+
+    private void syncHudTitle(@Nullable CharSequence title) {
+        if (mBinding == null) return;
+        mBinding.widget.title.setText(title);
+        if (mBinding.control.hudTitle != null) {
+            mBinding.control.hudTitle.setText(title);
+            mBinding.control.hudTitle.setSelected(true);
+        }
+    }
+
+    private void adjustHudActionRowWidth() {
+        if (mBinding == null || mBinding.control.headerRow == null) return;
+        mBinding.control.headerRow.post(() -> {
+            if (mBinding == null || isFinishing() || isDestroyed()) return;
+            int rowWidth = mBinding.control.headerRow.getWidth();
+            if (rowWidth <= 0) return;
+            View actionRoot = mBinding.control.action.getRoot();
+            View container = mBinding.control.action.container;
+            container.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            int maxActionWidth = Math.round(rowWidth * 0.65f);
+            int targetWidth = container.getMeasuredWidth() > maxActionWidth
+                    ? maxActionWidth : ViewGroup.LayoutParams.WRAP_CONTENT;
+            ViewGroup.LayoutParams lp = actionRoot.getLayoutParams();
+            if (lp != null && lp.width != targetWidth) {
+                lp.width = targetWidth;
+                actionRoot.setLayoutParams(lp);
+            }
+        });
+    }
+
+    private void updateHudMediaBadges() {
+        if (mBinding == null) return;
+        TextView videoBadge = mBinding.control.seek.findViewById(R.id.hudVideoSpec);
+        TextView audioBadge = mBinding.control.seek.findViewById(R.id.hudAudioSpec);
+        if (videoBadge == null || audioBadge == null) return;
+        if (service() == null || player().isEmpty()) {
+            videoBadge.setVisibility(View.GONE);
+            audioBadge.setVisibility(View.GONE);
+            return;
+        }
+        String videoText = buildHudVideoSpec();
+        videoBadge.setText(videoText);
+        videoBadge.setVisibility(TextUtils.isEmpty(videoText) ? View.GONE : View.VISIBLE);
+        String audioText = buildHudAudioSpec();
+        audioBadge.setText(audioText);
+        audioBadge.setVisibility(TextUtils.isEmpty(audioText) ? View.GONE : View.VISIBLE);
+    }
+
+    @Nullable
+    private Format findSelectedTrackFormat(int trackType) {
+        if (service() == null || player().isEmpty()) return null;
+        for (Tracks.Group group : player().getCurrentTracks().getGroups()) {
+            if (group.getType() != trackType) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (group.isTrackSelected(i)) return group.getTrackFormat(i);
+            }
+        }
+        return null;
+    }
+
+    private String buildHudVideoSpec() {
+        if (isAudioOnly() || isMusicLike()) return "";
+        Format vf = findSelectedTrackFormat(C.TRACK_TYPE_VIDEO);
+        if (vf == null) vf = player().getVideoFormat();
+        PlayerEngine.VideoPlaybackDetails details = player().getVideoPlaybackDetails();
+        List<String> parts = new ArrayList<>();
+        String codec = resolveHudVideoCodec(vf, details);
+        if (!TextUtils.isEmpty(codec)) parts.add(codec);
+        int width = player().getVideoWidth() > 0 ? player().getVideoWidth() : (vf != null ? vf.width : 0);
+        int height = player().getVideoHeight() > 0 ? player().getVideoHeight() : (vf != null ? vf.height : 0);
+        String res = formatHudResolution(width, height);
+        if (!TextUtils.isEmpty(res)) parts.add(res);
+        ColorInfo colorInfo = details.outputColorInfo() != null ? details.outputColorInfo() : (vf != null ? vf.colorInfo : null);
+        if (colorInfo != null && !"DOLBY VISION".equals(codec)) {
+            if (colorInfo.colorTransfer == C.COLOR_TRANSFER_ST2084) parts.add("HDR10");
+            else if (colorInfo.colorTransfer == C.COLOR_TRANSFER_HLG) parts.add("HLG");
+            else if (ColorInfo.isTransferHdr(colorInfo)) parts.add("HDR");
+        }
+        float fps = vf != null ? vf.frameRate : 0f;
+        if (fps <= 0f && player().isExo()) fps = PlaybackAnalyticsListener.getDisplayFrameRateEstimate().frameRate();
+        if (fps >= 10f && fps <= 240f) parts.add(Math.round(fps) + " FPS");
+        return TextUtils.join(" · ", parts);
+    }
+
+    private String buildHudAudioSpec() {
+        Format af = findSelectedTrackFormat(C.TRACK_TYPE_AUDIO);
+        List<String> parts = new ArrayList<>();
+        String codec = resolveHudAudioCodec(af);
+        if (!TextUtils.isEmpty(codec)) parts.add(codec);
+        if (af != null && af.channelCount > 0) {
+            parts.add(switch (af.channelCount) {
+                case 8 -> "7.1";
+                case 6 -> "5.1";
+                case 2 -> "2.0";
+                case 1 -> "1.0";
+                default -> af.channelCount + "CH";
+            });
+        }
+        if (parts.isEmpty()) return player().getPlayerText() + " · " + player().getDecodeText();
+        return TextUtils.join(" · ", parts);
+    }
+
+    private static String formatHudResolution(int width, int height) {
+        if (width <= 0 || height <= 0) return "";
+        if (width >= 3800 || height >= 2100) return "4K";
+        if (width >= 2500 || height >= 1400) return "2K";
+        if (width >= 1900 || height >= 1060) return "1080P";
+        if (width >= 1260 || height >= 700) return "720P";
+        if (height >= 460) return "480P";
+        return width + "x" + height;
+    }
+
+    private static String resolveHudVideoCodec(@Nullable Format vf, PlayerEngine.VideoPlaybackDetails details) {
+        if (details != null && details.hasDolbyVisionSource()) return "DOLBY VISION";
+        if (vf == null) return "";
+        String mime = vf.sampleMimeType == null ? "" : vf.sampleMimeType.toLowerCase(Locale.ROOT);
+        String codecs = vf.codecs == null ? "" : vf.codecs.toLowerCase(Locale.ROOT);
+        if ("video/dolby-vision".equals(mime) || codecs.startsWith("dvhe") || codecs.startsWith("dvh1")) return "DOLBY VISION";
+        if (MimeTypes.VIDEO_H265.equals(mime) || codecs.startsWith("hvc1") || codecs.startsWith("hev1")) return "HEVC";
+        if (MimeTypes.VIDEO_H264.equals(mime) || codecs.startsWith("avc1") || codecs.startsWith("avc3")) return "H.264";
+        if (MimeTypes.VIDEO_AV1.equals(mime) || codecs.startsWith("av01")) return "AV1";
+        if (MimeTypes.VIDEO_VP9.equals(mime) || codecs.startsWith("vp09")) return "VP9";
+        if (MimeTypes.VIDEO_VP8.equals(mime) || codecs.startsWith("vp08")) return "VP8";
+        if (MimeTypes.VIDEO_MPEG2.equals(mime)) return "MPEG-2";
+        if (MimeTypes.VIDEO_MP4V.equals(mime)) return "MPEG-4";
+        int slash = mime.indexOf('/');
+        return slash >= 0 && slash + 1 < mime.length() ? mime.substring(slash + 1).toUpperCase(Locale.ROOT) : "";
+    }
+
+    private static String resolveHudAudioCodec(@Nullable Format af) {
+        if (af == null) return "";
+        String mime = af.sampleMimeType == null ? "" : af.sampleMimeType;
+        String codecs = af.codecs == null ? "" : af.codecs;
+        if (codecs.contains(MimeTypes.CODEC_DTS_HD_MA_X_IMAX)) return "DTS:X IMAX";
+        if (codecs.contains(MimeTypes.CODEC_DTS_HD_MA_X)) return "DTS:X";
+        if (MimeTypes.AUDIO_DTS_HD_MA.equals(mime) || MimeTypes.AUDIO_MEDIA3_DTS_HD_MA_CORELESS.equals(mime) || MimeTypes.AUDIO_DTS_HD.equals(mime)) return "DTS-HD";
+        if (MimeTypes.AUDIO_DTS.equals(mime)) return "DTS";
+        if (MimeTypes.AUDIO_TRUEHD.equals(mime)) return "TRUEHD";
+        if (MimeTypes.AUDIO_E_AC3_JOC.equals(mime)) return "DOLBY ATMOS";
+        if (MimeTypes.AUDIO_E_AC3.equals(mime)) return "DOLBY DIGITAL+";
+        if (MimeTypes.AUDIO_AC3.equals(mime)) return "DOLBY DIGITAL";
+        if (MimeTypes.AUDIO_AAC.equals(mime)) return "AAC";
+        if (MimeTypes.AUDIO_FLAC.equals(mime)) return "FLAC";
+        if (MimeTypes.AUDIO_OPUS.equals(mime)) return "OPUS";
+        if (MimeTypes.AUDIO_MPEG.equals(mime)) return "MP3";
+        int slash = mime.indexOf('/');
+        return slash >= 0 && slash + 1 < mime.length() ? mime.substring(slash + 1).toUpperCase(Locale.ROOT) : "";
     }
 
     private void recordLibrarySize(VideoSize size) {

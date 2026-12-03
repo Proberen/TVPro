@@ -35,7 +35,7 @@
             android:focusableInTouchMode="true"
             android:nextFocusDown="@id/tabAppearance"
             android:text="@string/danmaku_reset"
-            android:textColor="@color/guanying_text" />
+            android:textColor="@color/selector_control_sheet_text" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 

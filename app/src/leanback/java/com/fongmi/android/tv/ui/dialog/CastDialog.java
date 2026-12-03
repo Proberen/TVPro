@@ -3,16 +3,20 @@ package com.fongmi.android.tv.ui.dialog;
 import android.app.Activity;
 import android.content.Intent;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.App;
@@ -30,10 +34,13 @@ import com.fongmi.android.tv.ui.activity.ScanActivity;
 import com.fongmi.android.tv.ui.adapter.DeviceAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.Notify;
+import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.ScanTask;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Util;
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 
 import java.io.IOException;
 
@@ -120,6 +127,128 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
         return true;
     }
 
+    @Override
+    protected boolean stableOverlay() {
+        return true;
+    }
+
+    @Override
+    protected int getLeanbackSheetWidth() {
+        return Math.min(ResUtil.dp2px(520), Math.round(ResUtil.getScreenWidth(requireContext()) * 0.54f));
+    }
+
+    @Override
+    protected int getLeanbackSheetBottomInset() {
+        return ResUtil.dp2px(44);
+    }
+
+    @Override
+    protected void setBehavior(BottomSheetDialog dialog) {
+        super.setBehavior(dialog);
+        configureSheet(dialog, true);
+        FrameLayout sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (sheet != null) {
+            sheet.post(() -> {
+                if (!isViewActive()) return;
+                configureSheet(dialog, false);
+                ensureFocus();
+            });
+        }
+    }
+
+    private boolean isViewActive() {
+        return isAdded() && getView() != null && binding != null;
+    }
+
+    private void configureSheet(@Nullable BottomSheetDialog dialog, boolean resetSheetPadding) {
+        if (dialog == null || !isViewActive()) return;
+        FrameLayout sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (sheet == null) return;
+        sheet.setFocusable(false);
+        sheet.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        ViewGroup.LayoutParams params = sheet.getLayoutParams();
+        if (params != null) {
+            boolean changed = false;
+            int width = getLeanbackSheetWidth();
+            if (width > 0 && params.width != width) {
+                params.width = width;
+                changed = true;
+            }
+            if (params.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                changed = true;
+            }
+            if (params instanceof CoordinatorLayout.LayoutParams lp) {
+                int gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+                if (lp.gravity != gravity) {
+                    lp.gravity = gravity;
+                    changed = true;
+                }
+            }
+            if (changed) sheet.setLayoutParams(params);
+        }
+        if (resetSheetPadding && (sheet.getPaddingTop() != 0 || sheet.getPaddingBottom() != 0)) {
+            sheet.setPadding(sheet.getPaddingLeft(), 0, sheet.getPaddingRight(), 0);
+        }
+        applyRootMargins();
+        BottomSheetBehavior<FrameLayout> behavior = BottomSheetBehavior.from(sheet);
+        behavior.setFitToContents(true);
+        behavior.setDraggable(false);
+        behavior.setSkipCollapsed(true);
+        int screenHeight = ResUtil.getScreenHeight(requireContext());
+        if (screenHeight > 0) behavior.setPeekHeight(screenHeight);
+        if (behavior.getState() != BottomSheetBehavior.STATE_EXPANDED) {
+            behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+        } else if (sheet.getHeight() > 0 && sheet.getTop() != behavior.getExpandedOffset()) {
+            sheet.requestLayout();
+        }
+    }
+
+    private void applyRootMargins() {
+        if (!isViewActive()) return;
+        View root = binding.getRoot();
+        if (!(root.getLayoutParams() instanceof ViewGroup.MarginLayoutParams lp)) return;
+        int topMargin = ResUtil.dp2px(24);
+        int bottomMargin = getLeanbackSheetBottomInset();
+        boolean changed = false;
+        if (lp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            changed = true;
+        }
+        if (lp.topMargin != topMargin) {
+            lp.topMargin = topMargin;
+            changed = true;
+        }
+        if (lp.bottomMargin != bottomMargin) {
+            lp.bottomMargin = bottomMargin;
+            changed = true;
+        }
+        if (changed) root.setLayoutParams(lp);
+    }
+
+    private void syncSheetLayout() {
+        if (!isViewActive() || !(getDialog() instanceof BottomSheetDialog dialog)) return;
+        FrameLayout sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (sheet == null) return;
+        sheet.post(() -> {
+            if (!isViewActive()) return;
+            configureSheet(dialog, false);
+            ensureFocus();
+        });
+    }
+
+    private void ensureFocus() {
+        if (!isViewActive()) return;
+        View root = binding.getRoot();
+        View focused = root.findFocus();
+        if (focused != null && focused != root && focused != binding.recycler && focused.isShown()) return;
+        if (binding.recycler.getVisibility() == View.VISIBLE && adapter != null && adapter.getItemCount() > 0) {
+            RecyclerView.ViewHolder holder = binding.recycler.findViewHolderForAdapterPosition(0);
+            if (holder != null && holder.itemView.requestFocus()) return;
+        }
+        binding.refresh.requestFocus();
+    }
+
     private void setRecyclerView() {
         binding.recycler.setHasFixedSize(false);
         binding.recycler.setAdapter(adapter = new DeviceAdapter(this));
@@ -127,11 +256,14 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     }
 
     private void setRecyclerVisible() {
+        if (!isViewActive()) return;
         binding.recycler.setVisibility(adapter.getItemCount() > 0 ? View.VISIBLE : View.GONE);
+        syncSheetLayout();
     }
 
     private void getDevice() {
         adapter.setItems(Device.getAll(), () -> {
+            if (!isViewActive()) return;
             adapter.sort(DLNACastManager.get().getRegistered(), this::setRecyclerVisible);
             if (adapter.getItemCount() == 0) onRefresh();
             else DLNACastManager.get().search();
@@ -144,6 +276,7 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     private void onRefresh() {
         adapter.clear(() -> {
+            if (!isViewActive()) return;
             Device.delete();
             if (fm) scanTask.start();
             DLNACastManager.get().search();
@@ -158,19 +291,22 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     @Override
     public void onDeviceAdded(Device device) {
+        if (!isViewActive()) return;
         binding.recycler.setVisibility(View.VISIBLE);
-        adapter.sort(device);
+        adapter.sort(device, this::syncSheetLayout);
     }
 
     @Override
     public void onDeviceRemoved(Device device) {
-        adapter.remove(device);
+        if (!isViewActive()) return;
+        adapter.remove(device, this::setRecyclerVisible);
     }
 
     @Override
     public void onFind(Device device) {
+        if (!isViewActive()) return;
         binding.recycler.setVisibility(View.VISIBLE);
-        adapter.sort(device);
+        adapter.sort(device, this::syncSheetLayout);
     }
 
     @Override

@@ -42,23 +42,35 @@
     <string name="push_clip">Push clipboard content</string>
     <string name="push_info">Scan QR Code or enter the URL in browser\n<xliff:g name="name">%s</xliff:g></string>
 
-    <string name="device_select">Select devices</string>
-    <string name="device_offline">Device is offline</string>
-    <string name="device_scan">Please scan WebHTV QRCode to bind</string>
-    <string name="timer_5">5 minutes</string>
-    <string name="timer_15">15 minutes</string>
-    <string name="timer_30">30 minutes</string>
-    <string name="timer_60">1 hour</string>
-    <string name="timer_delay">Delay 5 minutes</string>
-    <string name="timer_cancel">Cancel timer</string>
+    <string name="device_select">选择投屏设备</string>
+    <string name="device_offline">设备已离线</string>
+    <string name="device_scan">请扫描 WebHTV 二维码进行绑定</string>
+    <string name="timer_5">5 分钟</string>
+    <string name="timer_15">15 分钟</string>
+    <string name="timer_30">30 分钟</string>
+    <string name="timer_60">1 小时</string>
+    <string name="timer_delay">延长 5 分钟</string>
+    <string name="timer_cancel">取消定时</string>
 
     <!-- TVPro playback controls use the catalogue language on TVs without a Chinese locale. -->
     <string name="codec_capability_short">硬解能力</string>
     <string name="danmaku">弹幕</string>
+    <string name="danmaku_load">弹幕加载</string>
+    <string name="danmaku_reset">重置</string>
+    <string name="danmaku_section_display">显示</string>
+    <string name="danmaku_section_timing">时间</string>
+    <string name="danmaku_select">选择弹幕</string>
+    <string name="danmaku_setting">弹幕设置</string>
+    <string name="dialog_negative">取消</string>
+    <string name="dialog_positive">确定</string>
+    <string name="dialog_select_title">选择章节</string>
     <string name="disc_menu_open">原盘菜单</string>
     <string name="keep">收藏</string>
     <string name="live_control_source">直播源</string>
     <string name="tvpro_live_unavailable">直播源没有返回可用频道，请在设置中检查直播源。</string>
+    <string name="offset_audio">音轨偏移</string>
+    <string name="offset_setting">偏移设置</string>
+    <string name="offset_text">字幕偏移</string>
     <string name="pan_diagnostic_entry">链路诊断</string>
     <string name="pause">暂停</string>
     <string name="play">播放</string>
@@ -84,10 +96,34 @@
     <string name="play_timer">定时</string>
     <string name="play_title">章节</string>
     <string name="play_track_audio">音轨</string>
+    <string name="play_track_disable_secondary_subtitle">关闭第二字幕</string>
+    <string name="play_track_disable_subtitle">关闭字幕</string>
+    <string name="play_track_primary_subtitle">主字幕</string>
+    <string name="play_track_secondary_subtitle">第二字幕</string>
     <string name="play_track_text">字幕</string>
     <string name="play_track_video">视轨</string>
+    <string name="player_buffer">前向缓冲目标</string>
     <string name="player_immersive_audio_mode">沉浸音频模式</string>
     <string name="player_karaoke_mode">K歌模式</string>
+    <string name="player_kernel">播放器内核</string>
+    <string name="player_lut">LUT 调色</string>
+    <string name="player_osd">屏显设置</string>
+    <string name="player_speed">长按倍速</string>
+    <string name="select_secondary_subtitle_track">选择第二字幕</string>
+    <string-array name="select_track">
+        <item>选择音轨</item>
+        <item>选择视轨</item>
+        <item>选择字幕</item>
+    </string-array>
+    <string-array name="select_player_osd">
+        <item>标题</item>
+        <item>分辨率</item>
+        <item>时间</item>
+        <item>进度</item>
+        <item>网速</item>
+        <item>迷你</item>
+        <item>播放参数</item>
+    </string-array>
     <string-array name="select_decode">
         <item>软解</item>
         <item>硬解</item>

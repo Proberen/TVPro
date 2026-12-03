@@ -84,8 +84,10 @@ public abstract class BaseSideSheetDialog extends AppCompatDialogFragment {
     }
 
     private void applyWindow() {
-        if (!fullscreen || getDialog() == null || getDialog().getWindow() == null) return;
+        if (getDialog() == null || getDialog().getWindow() == null) return;
         Window window = getDialog().getWindow();
+        if (LightDialog.isPlayerPanel(getActivity())) PlayerGlassWindow.apply(window);
+        if (!fullscreen) return;
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         Util.hideSystemUI(window);
         if (!edgeToEdgeOnFullscreen()) return;

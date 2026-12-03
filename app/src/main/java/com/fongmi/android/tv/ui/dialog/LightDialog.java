@@ -2,8 +2,11 @@ package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Dialog;
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.os.LocaleList;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -12,6 +15,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 
+import androidx.annotation.StringRes;
 import androidx.core.content.ContextCompat;
 import androidx.core.widget.TextViewCompat;
 
@@ -22,13 +26,41 @@ import com.fongmi.android.tv.utils.Util;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textview.MaterialTextView;
 
+import java.util.Locale;
+
 public final class LightDialog {
 
     static final int PLAYER_TEXT = 0xFFF4F1EA;
     static final int PLAYER_MUTED = 0xFFC2C0BD;
 
-    static boolean isPlayerPanel(Context context) {
-        return Util.isLeanback() && context instanceof VideoActivity;
+    public static boolean isPlayerPanel(Context context) {
+        if (!Util.isLeanback()) return false;
+        while (context instanceof ContextWrapper wrapper && !(context instanceof VideoActivity)) {
+            context = wrapper.getBaseContext();
+        }
+        return context instanceof VideoActivity;
+    }
+
+    public static Context playerTextContext(Context context) {
+        if (context == null || !isPlayerPanel(context) || hasChineseLocale(context)) return context;
+        Configuration config = new Configuration(context.getResources().getConfiguration());
+        config.setLocale(Locale.SIMPLIFIED_CHINESE);
+        config.setLocales(new LocaleList(Locale.SIMPLIFIED_CHINESE));
+        return context.createConfigurationContext(config);
+    }
+
+    public static String playerString(Context context, @StringRes int resId) {
+        return playerTextContext(context).getString(resId);
+    }
+
+    private static boolean hasChineseLocale(Context context) {
+        LocaleList locales = context.getResources().getConfiguration().getLocales();
+        if (locales.isEmpty()) return Locale.CHINESE.getLanguage().equals(Locale.getDefault().getLanguage());
+        for (int i = 0; i < locales.size(); i++) {
+            Locale locale = locales.get(i);
+            if (locale != null && Locale.CHINESE.getLanguage().equals(locale.getLanguage())) return true;
+        }
+        return false;
     }
 
     static void stylePlayerButton(MaterialButton button) {
@@ -137,10 +169,11 @@ public final class LightDialog {
         button.setMinHeight(ResUtil.dp2px(compact ? 36 : 40));
         button.setInsetTop(0);
         button.setInsetBottom(0);
-        button.setCornerRadius(ResUtil.dp2px(6));
+        boolean playerPanel = isPlayerPanel(context);
+        button.setCornerRadius(ResUtil.dp2px(playerPanel ? 14 : 6));
         button.setFocusable(true);
         button.setFocusableInTouchMode(Util.isLeanback());
-        styleActionButton(button, primary, isPlayerPanel(context), context);
+        styleActionButton(button, primary, playerPanel, context);
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ResUtil.dp2px(compact ? 36 : 40));
         params.leftMargin = first ? 0 : ResUtil.dp2px(compact ? 6 : 12);
@@ -166,11 +199,13 @@ public final class LightDialog {
         boolean land = ResUtil.isLand(context);
         params.width = Math.min(Math.round(ResUtil.getScreenWidth(context) * (land ? landFactor : portFactor)), ResUtil.dp2px(maxDp));
         params.height = WindowManager.LayoutParams.WRAP_CONTENT;
-        params.dimAmount = isPlayerPanel(context) ? 0.36f : 0.58f;
+        boolean playerPanel = isPlayerPanel(context);
+        params.dimAmount = playerPanel ? 0.24f : 0.58f;
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.getDecorView().setPadding(0, 0, 0, 0);
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         window.setAttributes(params);
         window.setLayout(params.width, params.height);
+        if (playerPanel) PlayerGlassWindow.apply(window);
     }
 }

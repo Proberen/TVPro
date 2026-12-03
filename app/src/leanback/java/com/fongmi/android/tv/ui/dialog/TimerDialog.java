@@ -11,6 +11,7 @@ import androidx.fragment.app.FragmentActivity;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.databinding.DialogTimerBinding;
+import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Timer;
 import com.fongmi.android.tv.utils.Util;
 
@@ -94,6 +95,16 @@ public class TimerDialog extends BaseBottomSheetDialog implements Timer.Callback
     @Override
     protected boolean stableOverlay() {
         return true;
+    }
+
+    @Override
+    protected int getLeanbackSheetWidth() {
+        return Math.min(ResUtil.dp2px(420), Math.round(ResUtil.getScreenWidth(requireContext()) * 0.44f));
+    }
+
+    @Override
+    protected int getLeanbackSheetBottomInset() {
+        return ResUtil.dp2px(48);
     }
 
     @Override

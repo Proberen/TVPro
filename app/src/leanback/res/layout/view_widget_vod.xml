@@ -8,7 +8,7 @@
         android:id="@+id/top"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="16dp"
+        android:padding="20dp"
         android:visibility="gone"
         tools:visibility="visible">
 
@@ -23,6 +23,7 @@
             android:singleLine="true"
             android:textColor="@color/white"
             android:textSize="20sp"
+            android:visibility="gone"
             tools:text="慶餘年第一季：第一集" />
 
         <com.google.android.material.textview.MaterialTextView
@@ -34,18 +35,21 @@
             android:layout_alignStart="@+id/title"
             android:textColor="@color/white"
             android:textSize="16sp"
+            android:visibility="gone"
             tools:text="1920 x 1080" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/clock"
-            style="@style/Shadow"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_alignParentEnd="true"
+            android:background="@drawable/shape_clock_glass_pill"
+            android:fontFamily="sans-serif-medium"
             android:fontFeatureSettings="tnum"
-            android:textColor="@color/white"
-            android:textSize="20sp"
-            tools:text="09:20:00" />
+            android:includeFontPadding="false"
+            android:textColor="#F2FFFFFF"
+            android:textSize="15sp"
+            tools:text="17:48:00" />
 
     </RelativeLayout>
 
@@ -61,8 +65,8 @@
         tools:visibility="visible">
 
         <androidx.appcompat.widget.AppCompatImageView
-            android:layout_width="56dp"
-            android:layout_height="56dp"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
             android:src="@drawable/ic_widget_error" />
 
         <com.google.android.material.textview.MaterialTextView
@@ -70,9 +74,10 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
+            android:fontFamily="sans-serif-medium"
             android:gravity="center"
-            android:textColor="@color/white"
-            android:textSize="16sp"
+            android:textColor="#F5FFFFFF"
+            android:textSize="15sp"
             tools:text="@string/error_play_url" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
@@ -90,40 +95,43 @@
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/action"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
             android:src="@drawable/ic_widget_play" />
 
         <androidx.appcompat.widget.LinearLayoutCompat
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
             android:orientation="horizontal">
 
             <com.google.android.material.textview.MaterialTextView
                 android:id="@+id/position"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
                 android:fontFeatureSettings="tnum"
-                android:textColor="@color/white"
-                android:textSize="16sp"
+                android:textColor="#F5FFFFFF"
+                android:textSize="15sp"
                 tools:text="00:00:00" />
 
             <com.google.android.material.textview.MaterialTextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="4dp"
+                android:layout_marginStart="5dp"
+                android:layout_marginEnd="5dp"
                 android:text="/"
-                android:textColor="@color/white"
-                android:textSize="16sp" />
+                android:textColor="#80FFFFFF"
+                android:textSize="15sp" />
 
             <com.google.android.material.textview.MaterialTextView
                 android:id="@+id/duration"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
                 android:fontFeatureSettings="tnum"
-                android:textColor="@color/white"
-                android:textSize="16sp"
+                android:textColor="#B8FFFFFF"
+                android:textSize="15sp"
                 tools:text="00:00:00" />
 
         </androidx.appcompat.widget.LinearLayoutCompat>

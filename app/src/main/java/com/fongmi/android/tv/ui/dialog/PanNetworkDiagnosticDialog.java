@@ -39,7 +39,6 @@ import com.fongmi.android.tv.player.diagnostic.PanDiagnosticVerdict;
 import com.fongmi.android.tv.player.diagnostic.PanEndpoint;
 import com.fongmi.android.tv.player.diagnostic.PanEndpointParser;
 import com.fongmi.android.tv.player.diagnostic.PanNetworkDiagnosticRunner;
-import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
@@ -102,7 +101,7 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
-        palette = new Palette(Util.isLeanback() && requireActivity() instanceof VideoActivity);
+        palette = new Palette(LightDialog.isPlayerPanel(requireActivity()));
         runner = new PanNetworkDiagnosticRunner();
         root = vertical(0);
         root.setPadding(dp(Util.isLeanback() ? 24 : 18), dp(Util.isLeanback() ? 20 : 16), dp(Util.isLeanback() ? 24 : 18), dp(Util.isLeanback() ? 18 : 14));
@@ -153,7 +152,7 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
 
     private void addHeader() {
         LinearLayout bar = horizontal(Gravity.CENTER_VERTICAL);
-        TextView title = text(getString(R.string.pan_diagnostic_title), 18, palette.text, true);
+        TextView title = text(LightDialog.playerString(requireActivity(), R.string.pan_diagnostic_title), 18, palette.text, true);
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         MaterialButton close = button("关闭", false, view -> {
             if (running) cancelTest();

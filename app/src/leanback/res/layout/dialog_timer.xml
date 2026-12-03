@@ -21,9 +21,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/play_timer"
-            android:textColor="@color/guanying_muted"
+            android:textColor="@color/tvpro_glass_text"
             android:fontFamily="sans-serif-medium"
-            android:textSize="20sp" />
+            android:textSize="19sp" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -44,9 +44,11 @@
             android:layout_marginBottom="8dp"
             android:background="@drawable/selector_player_child_sheet_button"
             android:focusable="true"
-            android:minHeight="38dp"
+            android:minHeight="42dp"
             android:gravity="center"
-            android:paddingHorizontal="8dp"
+            android:paddingHorizontal="12dp"
+            android:stateListAnimator="@animator/player_action_press"
+            android:fontFamily="sans-serif-medium"
             android:tag="5"
             android:text="@string/timer_5"
             android:textColor="@color/selector_control_sheet_text"
@@ -60,9 +62,11 @@
             android:layout_marginBottom="8dp"
             android:background="@drawable/selector_player_child_sheet_button"
             android:focusable="true"
-            android:minHeight="38dp"
+            android:minHeight="42dp"
             android:gravity="center"
-            android:paddingHorizontal="8dp"
+            android:paddingHorizontal="12dp"
+            android:stateListAnimator="@animator/player_action_press"
+            android:fontFamily="sans-serif-medium"
             android:tag="15"
             android:text="@string/timer_15"
             android:textColor="@color/selector_control_sheet_text"
@@ -76,9 +80,11 @@
             android:layout_marginBottom="8dp"
             android:background="@drawable/selector_player_child_sheet_button"
             android:focusable="true"
-            android:minHeight="38dp"
+            android:minHeight="42dp"
             android:gravity="center"
-            android:paddingHorizontal="8dp"
+            android:paddingHorizontal="12dp"
+            android:stateListAnimator="@animator/player_action_press"
+            android:fontFamily="sans-serif-medium"
             android:tag="30"
             android:text="@string/timer_30"
             android:textColor="@color/selector_control_sheet_text"
@@ -91,9 +97,11 @@
             android:layout_marginTop="8dp"
             android:background="@drawable/selector_player_child_sheet_button"
             android:focusable="true"
-            android:minHeight="38dp"
+            android:minHeight="42dp"
             android:gravity="center"
-            android:paddingHorizontal="8dp"
+            android:paddingHorizontal="12dp"
+            android:stateListAnimator="@animator/player_action_press"
+            android:fontFamily="sans-serif-medium"
             android:tag="60"
             android:text="@string/timer_60"
             android:textColor="@color/selector_control_sheet_text"
@@ -129,7 +137,7 @@
             android:layout_marginBottom="8dp"
             android:singleLine="true"
             android:text="@string/timer_delay"
-            android:textColor="@color/guanying_text"
+            android:textColor="@color/selector_control_sheet_text"
             app:backgroundTint="@color/selector_dialog_glass_button_tint"
             app:rippleColor="#33FFFFFF" />
 
@@ -141,8 +149,8 @@
             android:layout_marginBottom="24dp"
             android:singleLine="true"
             android:text="@string/timer_cancel"
-            android:textColor="@color/guanying_text"
-            app:strokeColor="#66FFFFFF" />
+            android:textColor="@color/selector_control_sheet_text"
+            app:strokeColor="@color/tvpro_player_border" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 </androidx.appcompat.widget.LinearLayoutCompat>

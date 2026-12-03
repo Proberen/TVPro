@@ -6,32 +6,37 @@
     android:layout_height="wrap_content"
     android:background="@drawable/selector_player_child_sheet_button"
     android:focusable="true"
-    android:minHeight="48dp"
-    android:paddingHorizontal="12dp"
-    android:paddingVertical="6dp"
     android:gravity="center_vertical"
-    android:orientation="horizontal">
+    android:minHeight="52dp"
+    android:orientation="horizontal"
+    android:paddingHorizontal="14dp"
+    android:paddingVertical="8dp"
+    android:stateListAnimator="@animator/player_action_press">
 
     <androidx.appcompat.widget.AppCompatImageView
         android:id="@+id/type"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        app:tint="@color/guanying_text"
+        android:duplicateParentState="true"
+        app:tint="@color/selector_control_sheet_text"
         tools:src="@drawable/ic_cast_tv" />
 
     <androidx.appcompat.widget.LinearLayoutCompat
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="12dp"
+        android:duplicateParentState="true"
         android:orientation="vertical">
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/name"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:singleLine="true"
+            android:duplicateParentState="true"
             android:ellipsize="end"
-            android:textColor="@color/guanying_text"
+            android:fontFamily="sans-serif-medium"
+            android:singleLine="true"
+            android:textColor="@color/selector_control_sheet_text"
             android:textSize="14sp"
             tools:text="Google Chrome Cast" />
 
@@ -40,9 +45,11 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:singleLine="true"
+            android:alpha="0.72"
+            android:duplicateParentState="true"
             android:ellipsize="end"
-            android:textColor="@color/guanying_muted"
+            android:singleLine="true"
+            android:textColor="@color/selector_control_sheet_text"
             android:textSize="12sp"
             tools:text="127.0.0.1" />
 
