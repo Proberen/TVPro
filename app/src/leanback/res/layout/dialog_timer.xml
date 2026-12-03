@@ -2,6 +2,7 @@
 <androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:theme="@style/TVProPlayerSheetTheme"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/shape_player_child_sheet_panel"
@@ -20,8 +21,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/play_timer"
-            android:textColor="@color/white_70"
-            android:textSize="16sp" />
+            android:textColor="@color/guanying_muted"
+            android:fontFamily="sans-serif-medium"
+            android:textSize="20sp" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -41,6 +43,10 @@
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
             android:background="@drawable/selector_player_child_sheet_button"
+            android:focusable="true"
+            android:minHeight="38dp"
+            android:gravity="center"
+            android:paddingHorizontal="8dp"
             android:tag="5"
             android:text="@string/timer_5"
             android:textColor="@color/selector_control_sheet_text"
@@ -53,6 +59,10 @@
             android:layout_marginTop="8dp"
             android:layout_marginBottom="8dp"
             android:background="@drawable/selector_player_child_sheet_button"
+            android:focusable="true"
+            android:minHeight="38dp"
+            android:gravity="center"
+            android:paddingHorizontal="8dp"
             android:tag="15"
             android:text="@string/timer_15"
             android:textColor="@color/selector_control_sheet_text"
@@ -65,6 +75,10 @@
             android:layout_marginTop="8dp"
             android:layout_marginBottom="8dp"
             android:background="@drawable/selector_player_child_sheet_button"
+            android:focusable="true"
+            android:minHeight="38dp"
+            android:gravity="center"
+            android:paddingHorizontal="8dp"
             android:tag="30"
             android:text="@string/timer_30"
             android:textColor="@color/selector_control_sheet_text"
@@ -76,6 +90,10 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:background="@drawable/selector_player_child_sheet_button"
+            android:focusable="true"
+            android:minHeight="38dp"
+            android:gravity="center"
+            android:paddingHorizontal="8dp"
             android:tag="60"
             android:text="@string/timer_60"
             android:textColor="@color/selector_control_sheet_text"
@@ -98,31 +116,32 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
             android:layout_marginBottom="24dp"
-            android:textColor="@color/white"
+            android:textColor="@color/guanying_text"
             android:textSize="48sp"
+            android:fontFeatureSettings="tnum"
             tools:text="5:00" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/delay"
-            style="@style/Widget.Material3.Button"
+            style="@style/TVProPlayerSheetAction"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
             android:singleLine="true"
             android:text="@string/timer_delay"
-            android:textColor="@color/white"
+            android:textColor="@color/guanying_text"
             app:backgroundTint="@color/selector_dialog_glass_button_tint"
             app:rippleColor="#33FFFFFF" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/reset"
-            style="?attr/materialButtonOutlinedStyle"
+            style="@style/TVProPlayerSheetAction"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginBottom="24dp"
             android:singleLine="true"
             android:text="@string/timer_cancel"
-            android:textColor="@color/white_90"
+            android:textColor="@color/guanying_text"
             app:strokeColor="#66FFFFFF" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>

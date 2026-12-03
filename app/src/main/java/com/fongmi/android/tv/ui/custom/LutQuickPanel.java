@@ -9,6 +9,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -20,6 +21,7 @@ import com.fongmi.android.tv.player.lut.LutSetting;
 import com.fongmi.android.tv.player.lut.LutStore;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.crawler.SpiderDebug;
 import com.google.android.material.textview.MaterialTextView;
 
@@ -30,7 +32,7 @@ import java.util.Set;
 public class LutQuickPanel extends FrameLayout {
 
     private static final long FAVORITE_DOUBLE_CLICK_MS = 450;
-    private static final int PANEL_WIDTH_DP = 252;
+    private static final int PANEL_WIDTH_DP = Util.isLeanback() ? 316 : 252;
 
     private MaterialTextView all;
     private MaterialTextView delay;
@@ -139,6 +141,7 @@ public class LutQuickPanel extends FrameLayout {
         panel.animate().translationX(panel.getWidth()).setDuration(160).withEndAction(() -> {
             setVisibility(GONE);
             panel.setTranslationX(0);
+            if (importCallback != null) importCallback.onPanelClosed();
         }).start();
     }
 
@@ -216,7 +219,8 @@ public class LutQuickPanel extends FrameLayout {
         FrameLayout container = new FrameLayout(getContext());
         FrameLayout.LayoutParams containerParams = new FrameLayout.LayoutParams(dp(PANEL_WIDTH_DP), LayoutParams.MATCH_PARENT, Gravity.END);
         container.setLayoutParams(containerParams);
-        container.setBackgroundColor(0xE6101118);
+        if (Util.isLeanback()) container.setBackgroundResource(R.drawable.shape_player_child_sheet_panel);
+        else container.setBackgroundColor(0xE6101118);
         container.setPadding(dp(12), dp(12), dp(12), dp(12));
         androidx.appcompat.widget.LinearLayoutCompat column = new androidx.appcompat.widget.LinearLayoutCompat(getContext());
         column.setOrientation(androidx.appcompat.widget.LinearLayoutCompat.VERTICAL);
@@ -227,7 +231,7 @@ public class LutQuickPanel extends FrameLayout {
         header.setOrientation(androidx.appcompat.widget.LinearLayoutCompat.HORIZONTAL);
         column.addView(header, new androidx.appcompat.widget.LinearLayoutCompat.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        MaterialTextView title = text(R.string.player_lut, 16, true);
+        MaterialTextView title = text(R.string.player_lut, Util.isLeanback() ? 20 : 16, true);
         header.addView(title, new androidx.appcompat.widget.LinearLayoutCompat.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
         MaterialTextView reset = chip();
         reset.setText(R.string.lut_reset);
@@ -339,7 +343,10 @@ public class LutQuickPanel extends FrameLayout {
         MaterialTextView view = text(0, 13, false);
         view.setFocusable(true);
         view.setGravity(Gravity.CENTER);
-        view.setTextColor(Color.WHITE);
+        if (Util.isLeanback()) {
+            view.setSingleLine(true);
+            view.setBackgroundResource(R.drawable.selector_player_child_sheet_button);
+        }
         view.setPadding(dp(6), dp(6), dp(6), dp(6));
         androidx.appcompat.widget.LinearLayoutCompat.LayoutParams params = new androidx.appcompat.widget.LinearLayoutCompat.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         params.setMarginStart(dp(5));
@@ -352,13 +359,18 @@ public class LutQuickPanel extends FrameLayout {
     private MaterialTextView text(int resId, int sp, boolean bold) {
         MaterialTextView view = new MaterialTextView(getContext());
         if (resId != 0) view.setText(resId);
-        view.setTextColor(Color.WHITE);
+        if (Util.isLeanback()) view.setTextColor(ContextCompat.getColorStateList(getContext(), R.color.selector_control_sheet_text));
+        else view.setTextColor(Color.WHITE);
         view.setTextSize(sp);
         if (bold) view.setTypeface(view.getTypeface(), android.graphics.Typeface.BOLD);
         return view;
     }
 
     private void applyBg(MaterialTextView view, boolean selected, boolean focused) {
+        if (Util.isLeanback()) {
+            view.setSelected(selected);
+            return;
+        }
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(selected ? 0xFF2F80ED : focused ? 0x55FFFFFF : 0x22FFFFFF);
         drawable.setStroke(dp(1), selected || focused ? 0xFFFFFFFF : 0x33FFFFFF);
@@ -374,6 +386,8 @@ public class LutQuickPanel extends FrameLayout {
         void onImportLut();
 
         void onSelectLutDir();
+
+        default void onPanelClosed() {}
     }
 
     private static class Entry {
@@ -420,6 +434,7 @@ public class LutQuickPanel extends FrameLayout {
             view.setFocusable(true);
             view.setGravity(Gravity.CENTER_VERTICAL);
             view.setSingleLine(true);
+            if (Util.isLeanback()) view.setBackgroundResource(R.drawable.selector_player_child_sheet_button);
             view.setPadding(dp(12), 0, dp(12), 0);
             RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
             params.setMargins(0, dp(8), 0, 0);
@@ -430,7 +445,7 @@ public class LutQuickPanel extends FrameLayout {
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
             Entry entry = items.get(position);
-            holder.text.setText(entry.getText());
+            holder.text.setText(Util.isLeanback() && entry.isSelected() ? "✓  " + entry.getText() : entry.getText());
             applyBg(holder.text, entry.isSelected(), holder.text.hasFocus());
             holder.text.setOnFocusChangeListener((view, focused) -> applyBg((MaterialTextView) view, entry.isSelected(), focused));
             holder.text.setOnClickListener(view -> onEntryClick(entry));

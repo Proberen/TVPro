@@ -209,7 +209,9 @@ public final class GuanyingCatalog {
     }
 
     <T> T readResident(Session expected, Callable<T> operation) throws Exception {
-        RUNTIME.readLock().lockInterruptibly();
+        if (activity instanceof GuanyingActivity screen && screen.fastPlayback()) {
+            if (!RUNTIME.readLock().tryLock()) throw new GuanyingActivity.NeedsCatalogLock();
+        } else RUNTIME.readLock().lockInterruptibly();
         try {
             if (expected == null || loaded != expected || VodConfig.getCid() != cid(expected.provider.id()))
                 throw new IOException("该插件的播放会话已切换，可在详情中重新切入");
@@ -217,6 +219,14 @@ public final class GuanyingCatalog {
         } finally {
             RUNTIME.readLock().unlock();
         }
+    }
+
+    void requireCatalogLock() throws GuanyingActivity.NeedsCatalogLock {
+        if (activity instanceof GuanyingActivity screen) screen.requireCatalogLock();
+    }
+
+    void linesChanged(String id) {
+        if (activity instanceof GuanyingActivity screen) screen.linesChanged(id);
     }
 
     Session openPlayback(String source) throws Exception {
@@ -228,6 +238,12 @@ public final class GuanyingCatalog {
     }
 
     Session openSiteForPlay(String source, String site) throws Exception {
+        if (activity instanceof GuanyingActivity screen && screen.fastPlayback()) {
+            Session current = loaded;
+            if (current != null && current.provider.id().equals(source) && VodConfig.getCid() == cid(source)
+                    && current.sites.stream().anyMatch(s -> s.getKey().equals(site))) return current;
+            throw new GuanyingActivity.NeedsCatalogLock();
+        }
         Session owner = openPlayback(source);
         if (owner.lite && owner.sites.stream().noneMatch(s -> s.getKey().equals(site))) owner = openFullPlayback(source);
         if (!SiteApi.PUSH.equals(site) && owner.sites.stream().noneMatch(s -> s.getKey().equals(site)))
@@ -235,7 +251,19 @@ public final class GuanyingCatalog {
         return owner;
     }
 
+    private record CachedDetail(Session owner, long at, Result result) {}
+    private final LruCache<String, CachedDetail> playDetails = new LruCache<>(6);
+
+    Result takeDetail(Session owner, String site, String id) {
+        CachedDetail entry = playDetails.remove(cardKey(owner, site, id));
+        return entry != null && entry.owner == owner && android.os.SystemClock.elapsedRealtime() - entry.at < 60_000
+                ? entry.result : null;
+    }
+
     Result playbackDetail(Session owner, String site, String id) throws Exception {
+        Result cached = takeDetail(owner, site, id);
+        if (cached != null) return cached;
+        if (activity instanceof GuanyingActivity screen) screen.requireCatalogLock();
         return checked(lookup(() -> readResident(owner, () -> SiteApi.detailContent(site, id)), "核对原线路"));
     }
 
@@ -907,6 +935,8 @@ public final class GuanyingCatalog {
                 routes.put(route);
             }
         }
+        if (result.getList().size() == 1 && id.equals(vod.getId()) && routes.length() > 0)
+            playDetails.put(cardKey(s, site, id), new CachedDetail(s, android.os.SystemClock.elapsedRealtime(), result));
         return data.put("description", vod.getContent()).put("routes", routes).put("canFollow", serial(data, hasSeriesEpisodes));
     }
 

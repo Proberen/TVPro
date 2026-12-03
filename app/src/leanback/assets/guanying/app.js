@@ -254,12 +254,10 @@
     var identity = itemKey(item);
     var node = button(parent, zone + ':' + identity, '', 'card' + (wide ? ' landscape' : '') +
       (item.available === false ? ' unavailable' : ''), function () {
-        openDetail(item);
         if ((zone === 'watch' || (zone === 'history' && item.state === 'partial')) && item.available !== false &&
-          view.kind === 'detail' && str(item.source) === sources.active && sources.enabled.indexOf(str(item.lastSource || item.source)) >= 0) {
-          view.resumingItem = true;
+          str(item.source) === sources.active && sources.enabled.indexOf(str(item.lastSource || item.source)) >= 0) {
           play(item);
-        }
+        } else openDetail(item);
       });
     node.setAttribute('data-item', identity);
     node.setAttribute('data-zone', zone);
@@ -457,6 +455,10 @@
     playStatus.hidden = true;
   }
 
+  window.GuanyingPlayCancelled = function (id) {
+    if (openingPlay && openingPlay.id === id) finishOpening(true);
+  };
+
   function requestPlay(op, item, args, done) {
     var trigger = document.activeElement;
     var flight = openingPlay = { key: trigger.getAttribute('data-key'), button: trigger.closest('button') };
@@ -465,11 +467,17 @@
     clearTimeout(noticeTimer);
     notice.hidden = true;
     playStatus.hidden = false;
+    var seekView = view, seek = view.returnSeek;
+    if (view.kind === 'detail' && seek && itemKey(view.item) === itemKey(item)) {
+      args.seekKey = seek.key;
+      args.seekPositionMs = seek.positionMs;
+    }
     args.returnItem = { source: str(item.source) || sources.active, site: str(item.site), id: str(item.id),
       title: nameOf(item), meta: textValue(item.meta), group: str(item.group) };
     flight.id = request(op, args, function (data, error) {
       if (openingPlay !== flight) return;
       if (error || !(data.playing || data.opened)) finishOpening(true);
+      else if (seekView.returnSeek === seek) seekView.returnSeek = null;
       done(data, error);
     });
   }
@@ -718,7 +726,7 @@
     requestPlay('play', item, { site: str(item.site), id: str(item.id), route: route, episode: episode, resume: !detail }, function (data, error) {
       if (error) {
         playedKey = '';
-        if (!detail && view === origin && version === revision && view.kind !== 'detail' && !modal) openDetail(item);
+        if (view === origin && version === revision && view.kind !== 'detail' && !modal) openDetail(item);
         if (view === origin && version === revision && view.kind === 'detail') { view.playError = error; renderDiscovery(view); }
         toast(error);
       }
@@ -842,8 +850,7 @@
         if (route >= 0 && sources.enabled.indexOf(sources.active) >= 0) {
           var ep = episodeIndex(d, route);
           actionPlay(actions, 'feature-main', playTitle(d, route, ep), function () {
-            openDetail(item);
-            playSelection(view);
+            play(item, d, route, ep);
           });
           button(actions, 'feature-detail', '影片详情', 'pill', function () { openDetail(item); });
         } else {
@@ -1545,8 +1552,20 @@
         return;
       }
       run.id = id;
-      run.total = Number(data.total) || 0;
-      pollDiscovery(run);
+      acceptDiscovery(run, data);
+      if (view === v && run.lines.size) renderDiscovery(v);
+      if (!run.done) pollDiscovery(run);
+    });
+  }
+
+  function acceptDiscovery(run, data) {
+    run.cursor = Math.max(run.cursor, Number(data.cursor) || 0);
+    run.total = Number(data.total) || 0;
+    run.completed = Number(data.completed) || 0;
+    run.failed = Number(data.failed) || 0;
+    run.done = !!data.done;
+    array(data.lines).forEach(function (line) {
+      if (line && str(line.id)) run.lines.set(str(line.id), line);
     });
   }
 
@@ -1563,23 +1582,22 @@
       run.again = false;
       if (error) run.error = error;
       else {
-        run.cursor = Math.max(run.cursor, Number(data.cursor) || 0);
-        run.total = Number(data.total) || 0;
-        run.completed = Number(data.completed) || 0;
-        run.failed = Number(data.failed) || 0;
-        run.done = !!data.done && !again;
-        array(data.lines).forEach(function (line) {
-          if (line && str(line.id)) run.lines.set(str(line.id), line);
-        });
+        acceptDiscovery(run, data);
+        again = again || data.moreRows;
+        if (again) run.done = false;
       }
       if (view === run.v) {
         var ui = run.v.ui;
         if (ui && ui.lineSummary && !error && !run.done && !array(data.lines).length) updateLineProgress(run.v, ui.lineSummary);
         else renderDiscovery(run.v);
       }
-      if (again || (!error && !run.done)) run.timer = setTimeout(function () { pollDiscovery(run); }, again ? 0 : 550);
+      if (again || (!error && !run.done)) run.timer = setTimeout(function () { pollDiscovery(run); }, again ? 0 : 1500);
     });
   }
+
+  window.GuanyingLinesChanged = function (id) {
+    if (detailRun && detailRun.id === id && view === detailRun.v) pollDiscovery(detailRun);
+  };
 
   function resumeDiscovery(run) {
     if (detailRun !== run) return;
@@ -2767,12 +2785,13 @@
   window.GuanyingPlayerReturned = function (change) {
     finishOpening(false);
     if (!change || !valid(change.item)) return;
-    var target = { key: str(change.episodeKey), label: str(change.episodeName) };
+    var target = { key: str(change.episodeKey), label: str(change.episodeName), exact: change.exactEpisode === true };
     if (modal) closeDrawer();
     if (view.kind !== 'detail' || itemKey(view.item) !== itemKey(change.item)) openDetail(change.item, target);
     var v = view;
     v.resumeTarget = target;
     v.switchFrom = change;
+    v.returnSeek = { key: target.key, positionMs: Number(change.positionMs) };
     v.seekLineFocus = true;
     v.playError = '';
     v.userSelected = v.resumingItem = false;

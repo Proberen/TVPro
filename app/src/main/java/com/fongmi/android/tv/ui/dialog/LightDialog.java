@@ -16,12 +16,26 @@ import androidx.core.content.ContextCompat;
 import androidx.core.widget.TextViewCompat;
 
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.textview.MaterialTextView;
 
 public final class LightDialog {
+
+    static final int PLAYER_TEXT = 0xFFF4F1EA;
+    static final int PLAYER_MUTED = 0xFFC2C0BD;
+
+    static boolean isPlayerPanel(Context context) {
+        return Util.isLeanback() && context instanceof VideoActivity;
+    }
+
+    static void stylePlayerButton(MaterialButton button) {
+        button.setBackgroundTintList(null);
+        button.setBackgroundResource(R.drawable.selector_player_child_sheet_button);
+        button.setTextColor(ContextCompat.getColorStateList(button.getContext(), R.color.selector_control_sheet_text));
+    }
 
     private LightDialog() {
     }
@@ -61,7 +75,8 @@ public final class LightDialog {
     private static View root(Context context, CharSequence title, View content, String positive, View.OnClickListener onPositive, String negative, View.OnClickListener onNegative, String neutral, View.OnClickListener onNeutral) {
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundResource(R.drawable.shape_shell_proxy_dialog);
+        boolean playerPanel = isPlayerPanel(context);
+        root.setBackgroundResource(playerPanel ? R.drawable.shape_player_child_sheet_panel : R.drawable.shape_shell_proxy_dialog);
         int actionCount = (positive == null ? 0 : 1) + (negative == null ? 0 : 1) + (neutral == null ? 0 : 1);
         int vertical = ResUtil.dp2px(24);
         int horizontal = ResUtil.dp2px(actionCount >= 3 ? 18 : 24);
@@ -70,8 +85,8 @@ public final class LightDialog {
         if (title != null) {
             MaterialTextView titleView = new MaterialTextView(context);
             titleView.setText(title);
-            titleView.setTextColor(Color.parseColor("#202124"));
-            titleView.setTextSize(18);
+            titleView.setTextColor(playerPanel ? PLAYER_TEXT : Color.parseColor("#202124"));
+            titleView.setTextSize(playerPanel ? 20 : 18);
             titleView.setGravity(Gravity.CENTER_VERTICAL);
             root.addView(titleView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
@@ -125,15 +140,23 @@ public final class LightDialog {
         button.setCornerRadius(ResUtil.dp2px(6));
         button.setFocusable(true);
         button.setFocusableInTouchMode(Util.isLeanback());
-        button.setTextColor(ContextCompat.getColorStateList(context, primary ? R.color.dialog_primary_button_text : R.color.dialog_outlined_button_text));
-        button.setBackgroundTintList(ContextCompat.getColorStateList(context, primary ? R.color.dialog_primary_button_bg : R.color.dialog_outlined_button_bg));
-        button.setStrokeColor(ContextCompat.getColorStateList(context, R.color.dialog_outlined_button_stroke));
-        button.setStrokeWidth(primary ? 0 : ResUtil.dp2px(1));
+        styleActionButton(button, primary, isPlayerPanel(context), context);
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ResUtil.dp2px(compact ? 36 : 40));
         params.leftMargin = first ? 0 : ResUtil.dp2px(compact ? 6 : 12);
         button.setLayoutParams(params);
         return button;
+    }
+
+    static void styleActionButton(MaterialButton button, boolean primary, boolean playerPanel, Context context) {
+        if (playerPanel) {
+            stylePlayerButton(button);
+            return;
+        }
+        button.setTextColor(ContextCompat.getColorStateList(context, primary ? R.color.dialog_primary_button_text : R.color.dialog_outlined_button_text));
+        button.setBackgroundTintList(ContextCompat.getColorStateList(context, primary ? R.color.dialog_primary_button_bg : R.color.dialog_outlined_button_bg));
+        button.setStrokeColor(ContextCompat.getColorStateList(context, R.color.dialog_outlined_button_stroke));
+        button.setStrokeWidth(primary ? 0 : ResUtil.dp2px(1));
     }
 
     private static void applyWindow(Dialog dialog, Context context, float landFactor, float portFactor, int maxDp) {
@@ -143,7 +166,7 @@ public final class LightDialog {
         boolean land = ResUtil.isLand(context);
         params.width = Math.min(Math.round(ResUtil.getScreenWidth(context) * (land ? landFactor : portFactor)), ResUtil.dp2px(maxDp));
         params.height = WindowManager.LayoutParams.WRAP_CONTENT;
-        params.dimAmount = 0.58f;
+        params.dimAmount = isPlayerPanel(context) ? 0.36f : 0.58f;
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.getDecorView().setPadding(0, 0, 0, 0);
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);

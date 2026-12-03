@@ -4,6 +4,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:background="@drawable/shape_player_child_sheet_panel"
     android:orientation="vertical">
 
     <androidx.appcompat.widget.LinearLayoutCompat
@@ -20,14 +21,15 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="@string/device_select"
-            android:textColor="?attr/colorOnSurface"
-            android:textSize="16sp" />
+            android:fontFamily="sans-serif-medium"
+            android:textColor="@color/guanying_text"
+            android:textSize="20sp" />
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/mode"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="16dp"
+            android:layout_marginEnd="8dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_sync_two"
             android:tag="0"
@@ -36,17 +38,25 @@
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/scan"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginEnd="8dp"
+            android:background="@drawable/selector_control_sheet_button"
+            android:contentDescription="@string/remote_trust_scan_server"
+            android:focusable="true"
+            android:padding="10dp"
+            app:tint="@color/guanying_focus"
             android:src="@drawable/ic_action_scan" />
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/refresh"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/selector_control_sheet_button"
+            android:contentDescription="@string/live_refresh"
+            android:focusable="true"
+            android:padding="10dp"
+            app:tint="@color/guanying_focus"
             android:src="@drawable/ic_action_refresh" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>

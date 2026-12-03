@@ -52,6 +52,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
     private PlayerManager player;
     private History history;
     private boolean parse;
+    private boolean speedOnly;
     private int scrollBasePaddingBottom;
 
     public ControlDialog() {
@@ -74,6 +75,11 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
 
     public ControlDialog parse(boolean parse) {
         this.parse = parse;
+        return this;
+    }
+
+    public ControlDialog speedOnly(boolean speedOnly) {
+        this.speedOnly = speedOnly;
         return this;
     }
 
@@ -144,9 +150,15 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         setEpisodeColumn();
         setPlayer();
         setParse();
-        binding.controlScroll.post(() -> binding.controlScroll.scrollTo(0, 0));
-        binding.getRoot().post(this::focusInitialControl);
-        binding.getRoot().postDelayed(this::focusInitialControl, 180);
+        binding.usualControls.setVisibility(speedOnly ? View.GONE : View.VISIBLE);
+        binding.advanced.setVisibility(speedOnly ? View.GONE : View.VISIBLE);
+        binding.extraSpeeds.setVisibility(speedOnly ? View.VISIBLE : View.GONE);
+        binding.speedSection.setVisibility(speedOnly || parent.control.action.speed.getVisibility() == View.VISIBLE ? View.VISIBLE : View.GONE);
+        binding.cast.setVisibility(parent.control.action.cast.getVisibility());
+        binding.fullscreen.setVisibility(parent.control.action.fullscreen.getVisibility());
+        binding.panDiagnostic.setVisibility(parent.control.action.panDiagnostic.getVisibility());
+        binding.playParams.setVisibility(parent.control.action.playParams.getVisibility());
+        binding.capability.setVisibility(parent.control.action.codecCapability.getVisibility());
     }
 
     private void setControlPadding() {
@@ -157,6 +169,10 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
     @Override
     protected void initEvent() {
         binding.timer.setOnClickListener(this::onTimer);
+        binding.advanced.setOnClickListener(v -> toggleAdvanced());
+        binding.cast.setOnClickListener(v -> parent.control.action.cast.performClick());
+        binding.playParams.setOnClickListener(v -> dismiss(parent.control.action.playParams));
+        binding.capability.setOnClickListener(v -> parent.control.action.codecCapability.performClick());
         binding.karaoke.setOnClickListener(v -> setKaraoke());
         binding.immersiveAudio.setOnClickListener(v -> setImmersiveAudio());
         binding.speed.addOnChangeListener(this::setSpeed);
@@ -175,7 +191,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         binding.danmaku.setOnClickListener(v -> ((Listener) requireActivity()).onDanmakuPanel());
         binding.repeat.setOnClickListener(v -> active(binding.repeat, parent.control.action.repeat));
         binding.decode.setOnClickListener(v -> click(binding.decode, parent.control.action.decode));
-        binding.lut.setOnClickListener(v -> onLut());
+        binding.lut.setOnClickListener(v -> dismiss(parent.control.action.lut));
         binding.ending.setOnClickListener(v -> click(binding.ending, parent.control.action.ending));
         binding.opening.setOnClickListener(v -> click(binding.opening, parent.control.action.opening));
         binding.panDiagnostic.setOnClickListener(v -> onPanDiagnostic());
@@ -210,23 +226,21 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
 
     private void focusInitialControl() {
         if (binding == null || !isAdded()) return;
-        binding.controlScroll.scrollTo(0, 0);
-        View target = firstFocusable(
-                binding.fullscreen, binding.lut, binding.reset, binding.repeat, binding.timer, binding.karaoke,
-                binding.player, binding.decode, binding.opening, binding.ending
-        );
-        if (target == null) target = firstFocusable(speeds.toArray(new View[0]));
-        if (target == null) target = binding.controlScroll;
+        View target = binding.timer;
+        if (speedOnly) {
+            target = binding.speed10;
+            for (TextView speed : speeds) if (speed.isSelected()) target = speed;
+        }
         target.requestFocus();
     }
 
-    private View firstFocusable(View... views) {
-        for (View view : views) {
-            if (view == null || view.getVisibility() != View.VISIBLE || !view.isEnabled()) continue;
-            if (!view.isFocusable()) setRemoteFocusable(view);
-            return view;
-        }
-        return null;
+    private void toggleAdvanced() {
+        boolean expand = binding.advancedGroup.getVisibility() != View.VISIBLE;
+        binding.advancedGroup.setVisibility(expand ? View.VISIBLE : View.GONE);
+        binding.extraSpeeds.setVisibility(expand ? View.VISIBLE : View.GONE);
+        binding.advanced.setText(expand ? R.string.tvpro_player_collapse : R.string.tvpro_player_advanced);
+        binding.advanced.setSelected(expand);
+        if (getDialog() instanceof BottomSheetDialog dialog) setBehavior(dialog);
     }
 
     private void onTimer(View view) {
@@ -276,6 +290,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
 
     private void setSpeedPreset(View view) {
         applySpeed(Float.parseFloat(view.getTag().toString()));
+        if (speedOnly) dismiss();
     }
 
     private void setSpeedPresets() {
@@ -337,10 +352,6 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         view.setText(target.getText());
     }
 
-    private void onLut() {
-        ((Listener) requireActivity()).onLutPanel();
-    }
-
     private boolean longClick(TextView view, TextView target) {
         target.performLongClick();
         view.setText(target.getText());
@@ -348,8 +359,8 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
     }
 
     private void dismiss(View view) {
-        App.post(view::performClick, 200);
         dismiss();
+        view.post(view::performClick);
     }
 
     public void setPlayer() {
@@ -364,6 +375,12 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         binding.danmaku.setVisibility(parent.control.action.danmaku.getVisibility());
         setKaraokeVisible();
         setImmersiveAudioVisible();
+        binding.player.setVisibility(parent.control.action.player.getVisibility());
+        binding.lut.setVisibility(parent.control.action.lut.getVisibility());
+        binding.reset.setVisibility(parent.control.action.reset.getVisibility());
+        binding.repeat.setVisibility(parent.control.action.repeat.getVisibility());
+        binding.opening.setVisibility(parent.control.action.opening.getVisibility());
+        binding.ending.setVisibility(parent.control.action.ending.getVisibility());
         setTrackVisible();
     }
 
@@ -490,8 +507,6 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         void onLutImport();
 
         void onLutDir();
-
-        void onLutPanel();
 
         void onTrackPanel(int type);
 

@@ -7,6 +7,7 @@ import android.content.IntentFilter;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
@@ -25,6 +26,8 @@ import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.effect.ColorLut;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.ui.danmaku.DanmakuConfig;
 import androidx.media3.ui.danmaku.DanmakuController;
 import androidx.media3.mpvplayer.MpvPlayer;
@@ -217,6 +220,9 @@ public class PlayerManager implements ParseCallback {
     private volatile boolean liveDanmakuPlaybackActive;
     private long pendingSwitchPositionMs = C.TIME_UNSET;
     private long pendingInitialStartPositionMs = C.TIME_UNSET;
+    private PlaySpec initialIjkResumeSpec;
+    private long initialIjkResumePositionMs;
+    private long initialIjkResumeDeadlineMs;
     private float pendingSwitchSpeed = 1f;
     private boolean danmakuLoadInProgress;
     private boolean danmakuForeground = true;
@@ -262,6 +268,8 @@ public class PlayerManager implements ParseCallback {
     private int retry;
     private int localProxyRetry;
     private int prepareSeq;
+    private OutputAttempt outputAttempt;
+    private Player lastIjkPrepared;
     private int lutApplySeq;
     private int lutWarmupRecoveredErrors;
     private int mpvOutputEvaluationSeq;
@@ -339,6 +347,8 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void release() {
+        initialIjkResumeSpec = null;
+        clearOutputAttempt();
         prepareSeq++;
         lutApplySeq++;
         prepareTerminalRelease();
@@ -631,7 +641,24 @@ public class PlayerManager implements ParseCallback {
     }
 
     public long getPosition() {
-        return player.getCurrentPosition();
+        long position = player.getCurrentPosition();
+        if (initialIjkResumeSpec != null && (initialIjkResumeSpec != spec || !isIjk()
+                || SystemClock.elapsedRealtime() >= initialIjkResumeDeadlineMs
+                || (player.isPlaying() && position - initialIjkResumePositionMs >= 1_500))) {
+            initialIjkResumeSpec = null;
+        }
+        return position;
+    }
+
+    // IJK can briefly report zero after acknowledging the initial seek, just as its
+    // manifest requests a same-item reload. The anchor belongs only to this catalog VOD.
+    private long ijkReloadPosition(long fallback) {
+        if (initialIjkResumeSpec == null) return fallback;
+        long actual = getPosition();
+        if (initialIjkResumeSpec == null || isLive()) return fallback;
+        if (actual > 0 && actual >= initialIjkResumePositionMs - 1_500) return actual;
+        PlaybackTrace.perf(PlaybackTrace.requestId(spec.getMetadata()), "ijk-resume-recovered");
+        return initialIjkResumePositionMs;
     }
 
     public long getBufferedDuration() {
@@ -898,6 +925,11 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setMetadata(MediaMetadata data) {
+        if (outputAttempt != null && data != null && spec != null) {
+            Bundle extras = data.extras == null ? new Bundle() : new Bundle(data.extras);
+            extras.putString("tvpro.attempt", outputAttempt.stamp);
+            data = PlaybackTrace.forRequest(data.buildUpon().setExtras(extras).build(), outputAttempt.rid);
+        }
         if (spec != null) spec.setMetadata(data);
         engine.setMetadata(data);
     }
@@ -1243,6 +1275,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void stop() {
+        initialIjkResumeSpec = null;
         stopNativeAudioSession();
         clearDanmaku("stop");
         engine.stop();
@@ -1250,6 +1283,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void clearMediaItems() {
+        initialIjkResumeSpec = null;
         stopNativeAudioSession();
         clearDanmaku("clear_media_items");
         mpvAutoGpuPinnedForSession = false;
@@ -1265,6 +1299,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void seekTo(long time) {
+        initialIjkResumeSpec = null;
         long now = SystemClock.elapsedRealtime();
         invalidatePlaybackProfileAssessments(
                 PlaybackProfileAbCoordinator.InvalidationReason.USER_SEEK);
@@ -1317,6 +1352,8 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void clear() {
+        initialIjkResumeSpec = null;
+        clearOutputAttempt();
         prepareSeq++;
         lutApplySeq++;
         clearExoDecoderResourceRecovery(true);
@@ -1536,6 +1573,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void rebuildPlayer(boolean resetVideoSurface) {
+        clearOutputAttempt();
         stopNativeAudioSession();
         player = engine.rebuild(listener);
         restoreIjkStagedBufferConfig();
@@ -2427,8 +2465,7 @@ public class PlayerManager implements ParseCallback {
         boolean wasPlayWhenReady = player.getPlayWhenReady();
         float speed = getSpeed();
         boolean repeat = isRepeatOne();
-        long position = ijk.isVod()
-                ? Math.max(0, player.getCurrentPosition()) : C.TIME_UNSET;
+        long position = ijkReloadPosition(ijk.isVod() ? Math.max(0, getPosition()) : C.TIME_UNSET);
         try {
             prepareSeq++;
             App.removeCallbacks(runnable);
@@ -2512,8 +2549,7 @@ public class PlayerManager implements ParseCallback {
         boolean wasPlayWhenReady = player.getPlayWhenReady();
         float speed = getSpeed();
         boolean repeat = isRepeatOne();
-        long position = ijk.isVod()
-                ? Math.max(0, player.getCurrentPosition()) : C.TIME_UNSET;
+        long position = ijkReloadPosition(ijk.isVod() ? Math.max(0, getPosition()) : C.TIME_UNSET);
         IjkDecodePressurePolicy.Metrics metrics =
                 decision.assessment().metrics();
         try {
@@ -3346,7 +3382,7 @@ public class PlayerManager implements ParseCallback {
         float speed = getSpeed();
         boolean repeat = isRepeatOne();
         long now = SystemClock.elapsedRealtime();
-        long position = ijkRuntimeVodResumePosition(now);
+        long position = ijkReloadPosition(ijkRuntimeVodResumePosition(now));
         PlayerEngine replacement;
         try {
             replacement = buildEngine(targetPlayer, targetDecode);
@@ -4654,6 +4690,7 @@ public class PlayerManager implements ParseCallback {
         playbackTrace.mark(PlaybackTrace.Stage.PREPARE,
                 "player=" + playerType + " decode=" + engine.getDecode()
                         + " exo=" + reason);
+        bindOutputAttempt();
         engine.start(spec.checkUa(), position, wasPlayWhenReady);
         startNativeAudioSession(wasPlayWhenReady);
         if (speed != 1f) setSpeed(speed);
@@ -4686,6 +4723,7 @@ public class PlayerManager implements ParseCallback {
         applyMpvAutoInitialControl();
         playbackTrace.mark(PlaybackTrace.Stage.PREPARE, "player=" + playerType + " decode=" + engine.getDecode() + " mpv-output=" + reason);
         if (SpiderDebug.isEnabled()) SpiderDebug.log("mpv-output", "rebuild reason=%s directOverride=%s position=%d play=%s speed=%s repeat=%s spec=%s", reason, effectiveSurfaceDirectOverride, position, wasPlayWhenReady, speed, repeat, debugSpec());
+        bindOutputAttempt();
         engine.start(spec.checkUa(), position, wasPlayWhenReady);
         scheduleMpvAutoOutputEvaluation();
         startNativeAudioSession(wasPlayWhenReady);
@@ -4944,7 +4982,7 @@ public class PlayerManager implements ParseCallback {
                                 PlaybackTelemetry.DecisionInput.number("probe_attempts", mpvAutoOutputProbeAttempts, PlaybackAutoContext.ValueSource.PLAYER_MANAGER, PlaybackAutoContext.Confidence.HIGH))),
                 SystemClock.elapsedRealtime());
         if (!transitionRequested || !requestAccepted) {
-            callback.onPlayerOutputReady();
+            notifyOutputReady();
         }
         return true;
     }
@@ -5128,6 +5166,11 @@ public class PlayerManager implements ParseCallback {
         start(spec, Constant.TIMEOUT_PLAY);
     }
 
+    /** Own snapshot of the resolved media, including headers, parse context and DRM. */
+    public PlaySpec currentPlaybackSnapshot() {
+        return spec == null || TextUtils.isEmpty(spec.getUrl()) ? null : spec.copyWithFormat(spec.getFormat());
+    }
+
     public void start(PlaySpec spec, long timeout) {
         start(spec, timeout, true);
     }
@@ -5137,6 +5180,8 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void start(PlaySpec spec, long timeout, boolean playWhenReady, long positionMs) {
+        initialIjkResumeSpec = null;
+        stopParse();
         endPlaybackTelemetrySession("replace-start");
         prepareIjkRuntimeForUserPlayback();
         clearPendingSwitchRestore();
@@ -5162,6 +5207,7 @@ public class PlayerManager implements ParseCallback {
 
     public void parse(String key, Result result, boolean useParse, MediaMetadata metadata,
                       boolean playWhenReady, long positionMs) {
+        initialIjkResumeSpec = null;
         endPlaybackTelemetrySession("replace-parse");
         prepareIjkRuntimeForUserPlayback();
         stopParse();
@@ -5312,6 +5358,14 @@ public class PlayerManager implements ParseCallback {
         playbackTrace.mark(PlaybackTrace.Stage.PREPARE, "player=" + playerType + " decode=" + engine.getDecode());
         long initialPositionMs = pendingInitialStartPositionMs;
         pendingInitialStartPositionMs = C.TIME_UNSET;
+        if (initialPositionMs > 0 && isIjk() && PlaybackTrace.requestId(spec.getMetadata()) != null) {
+            initialIjkResumeSpec = spec;
+            initialIjkResumePositionMs = initialPositionMs;
+            initialIjkResumeDeadlineMs = SystemClock.elapsedRealtime() + 15_000;
+        } else if (initialPositionMs == C.TIME_UNSET) {
+            initialPositionMs = ijkReloadPosition(C.TIME_UNSET);
+        }
+        bindOutputAttempt();
         engine.start(spec.checkUa(), initialPositionMs, playWhenReady);
         publishPlaybackTelemetry();
         schedulePlaybackTelemetry();
@@ -6151,6 +6205,7 @@ public class PlayerManager implements ParseCallback {
     @Override
     public void onParseSuccess(Map<String, String> headers, String url, String from) {
         if (!TextUtils.isEmpty(from)) Notify.show(ResUtil.getString(R.string.parse_from, from));
+        if (spec != null) PlaybackTrace.perf(PlaybackTrace.requestId(spec.getMetadata()), "parse-complete");
         playbackTrace.mark(PlaybackTrace.Stage.PARSE_COMPLETE, "headers=" + (headers == null ? 0 : headers.size()));
         PlaybackTrace.log("player", playbackTrace.current(), "parseSuccess from=%s url=%s headers=%s", from, summarizeUrl(url), headers == null ? 0 : headers.size());
         if (headers != null) headers.remove(HttpHeaders.RANGE);
@@ -6193,6 +6248,7 @@ public class PlayerManager implements ParseCallback {
         playbackBufferingTracker.reset();
         clearExoDecoderResourceRecovery(true);
         lastIjkTimelinePublicationKey = null;
+        clearOutputAttempt();
         playbackTrace.begin();
         long now = SystemClock.elapsedRealtime();
         playbackAutoSession = playbackAutoContextStore.beginSession(playbackTrace.current(), now);
@@ -7229,7 +7285,7 @@ public class PlayerManager implements ParseCallback {
                 getVideoWidth(),
                 getVideoHeight())) return;
         mpvAutoOutputFrameReady = true;
-        callback.onPlayerOutputReady();
+        notifyOutputReady();
         if (!playbackTrace.hasStage(PlaybackTrace.Stage.FIRST_FRAME)) {
             playbackTrace.mark(PlaybackTrace.Stage.FIRST_FRAME,
                     "source=mpv-vo-submitted-direct player=" + playerType);
@@ -7432,6 +7488,109 @@ public class PlayerManager implements ParseCallback {
         return builder.toString();
     }
 
+    private void notifyOutputReady() {
+        if (outputAttempt != null) outputAttempt.markOutputReady();
+        callback.onPlayerOutputReady();
+    }
+
+    private void clearOutputAttempt() {
+        if (outputAttempt != null) outputAttempt.detach();
+        outputAttempt = null;
+    }
+
+    private void bindOutputAttempt() {
+        clearOutputAttempt();
+        boolean recycledIjk = isIjk() && lastIjkPrepared == player;
+        lastIjkPrepared = isIjk() ? player : null;
+        String rid = PlaybackTrace.requestId(spec.getMetadata());
+        if (rid == null) return;
+        String stamp = playbackTrace.current() + "/" + prepareSeq;
+        // IJK reports rendering-start on a shared native event queue without a media identifier.
+        if (recycledIjk) {
+            PlaybackTrace.perf(rid, "prepare attempt=" + stamp + " engine=ijk frameAttribution=unavailable");
+            return;
+        }
+        MediaMetadata metadata = spec.getMetadata();
+        Bundle extras = new Bundle(metadata.extras);
+        extras.putString("tvpro.attempt", stamp);
+        spec.setMetadata(metadata.buildUpon().setExtras(extras).build());
+        outputAttempt = new OutputAttempt(player, rid, stamp);
+        outputAttempt.attach();
+    }
+
+    private final class OutputAttempt implements Player.Listener, AnalyticsListener {
+        private final Player owner;
+        private final String rid;
+        private final String stamp;
+        private boolean frame;
+        private boolean audio;
+        private boolean outputReady;
+
+        OutputAttempt(Player owner, String rid, String stamp) {
+            this.owner = owner;
+            this.rid = rid;
+            this.stamp = stamp;
+        }
+
+        void attach() {
+            owner.addListener(this);
+            if (owner instanceof ExoPlayer exo) exo.addAnalyticsListener(this);
+            mark("prepare");
+        }
+
+        void detach() {
+            owner.removeListener(this);
+            if (owner instanceof ExoPlayer exo) exo.removeAnalyticsListener(this);
+        }
+
+        private boolean owns(MediaItem item) {
+            return outputAttempt == this && owner == player && item != null && item.mediaMetadata.extras != null
+                    && stamp.equals(item.mediaMetadata.extras.getString("tvpro.attempt"));
+        }
+
+        private void mark(String stage) {
+            PlaybackTrace.perf(rid, stage + " attempt=" + stamp + " engine=" + (isExo() ? "exo" : isMpv() ? "mpv" : "ijk"));
+        }
+
+        private void frame(MediaItem item) {
+            if (frame || !owns(item) || !owns(owner.getCurrentMediaItem())) return;
+            frame = true;
+            mark("first-frame");
+            callback.onVerifiedOutput(rid, true);
+        }
+
+        @Override public void onRenderedFirstFrame(EventTime event, Object surface, long renderTimeMs) {
+            // Media3 may deliver output for a retired period on the reused Surface.
+            if (event.mediaPeriodId == null || event.windowIndex < 0 || event.windowIndex >= event.timeline.getWindowCount()) return;
+            frame(event.timeline.getWindow(event.windowIndex, new Timeline.Window()).mediaItem);
+        }
+
+        @Override public void onRenderedFirstFrame() {
+            if (owner instanceof ExoPlayer) return;
+            if (owner instanceof MpvPlayer mpv && !(mpv.isNativeOutputSelectionReady() && mpv.hasSubmittedVideoFrame())) return;
+            frame(owner.getCurrentMediaItem());
+        }
+
+        @Override public void onEvents(@NonNull Player source, @NonNull Player.Events events) {
+            if (!events.contains(Player.EVENT_TRACKS_CHANGED) && !events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) return;
+            if (source.getPlaybackState() != Player.STATE_READY || !owns(source.getCurrentMediaItem())) return;
+            if (source instanceof MpvPlayer mpv && mpv.isNativeOutputSelectionReady() && mpv.hasSubmittedVideoFrame())
+                frame(source.getCurrentMediaItem());
+            Tracks tracks = source.getCurrentTracks();
+            if (!audio && !tracks.containsType(C.TRACK_TYPE_VIDEO) && tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) {
+                audio = true;
+                mark("audio-playable");
+                callback.onVerifiedOutput(rid, false);
+            }
+        }
+
+        void markOutputReady() {
+            if (outputReady || !owns(owner.getCurrentMediaItem())) return;
+            outputReady = true;
+            mark("mpv-output-ready");
+        }
+    }
+
     public interface Callback {
 
         void onPrepare();
@@ -7451,6 +7610,9 @@ public class PlayerManager implements ParseCallback {
         }
 
         default void onPlayerOutputReady() {
+        }
+
+        default void onVerifiedOutput(String rid, boolean video) {
         }
 
         default void onExoFirstFrame() {
@@ -7547,6 +7709,7 @@ public class PlayerManager implements ParseCallback {
 
         @Override
         public void onPositionDiscontinuity(@NonNull Player.PositionInfo oldPosition, @NonNull Player.PositionInfo newPosition, int reason) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) initialIjkResumeSpec = null;
             rtspLiveLagController.onPositionDiscontinuity(playbackAutoSession);
             ijkRealtimeRecoveryController.onPositionDiscontinuity(
                     playbackAutoSession);
@@ -7611,7 +7774,7 @@ public class PlayerManager implements ParseCallback {
                     "source=" + (isMpv() ? "mpv-vo-submitted" : "media3") + " player=" + playerType);
             if (isMpv()) {
                 mpvAutoOutputFrameReady = true;
-                callback.onPlayerOutputReady();
+                notifyOutputReady();
             }
             publishPlaybackAutoContext(true);
             onIjkRuntimeFirstFrame(SystemClock.elapsedRealtime());

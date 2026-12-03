@@ -125,6 +125,7 @@ public final class GuanyingLibrary {
     private JSONObject detail(String source, String site, String id) throws Exception {
         Detail opened = details.get(key(source, site, id));
         if (opened != null) return opened.data();
+        if (activity instanceof GuanyingActivity screen) screen.requireCatalogLock();
         JSONObject data = catalog.detailFor(source, site, id);
         if (!source.equals(data.getString("source")) || !site.equals(data.getString("site")) || !id.equals(data.getString("id")))
             throw new IllegalStateException("片源返回的条目与所选影片不一致");
@@ -199,46 +200,79 @@ public final class GuanyingLibrary {
     JSONObject playBound(JSONObject origin, GuanyingCatalog.Session owner, String id, String site,
                          String flag, String selectedKey, Episode ep, String nextName) throws Exception {
         String source = owner.provider.id();
-        return launchBound(origin, owner, source, catalog.cid(source), id, site, flag, selectedKey, ep, nextName, null);
+        return launchBound(origin, owner, source, catalog.cid(source), id, site, flag, selectedKey, ep, nextName,
+                null, null, null, null);
     }
 
     JSONObject playDirect(JSONObject origin, String source, int cid, String id, String site, String flag,
-                          String selectedKey, Episode ep, String token) throws Exception {
-        if (!DirectPlayback.load(token, cid, site, id).matches(source, flag, ep.getUrl()))
-            throw new IllegalStateException("直连剧集已变更，请返回详情重新选择");
-        return launchBound(origin, null, source, cid, id, site, flag, selectedKey, ep, null, token);
+                          String selectedKey, Episode ep, DirectPlayback direct) throws Exception {
+        return playDirect(origin, source, cid, id, site, flag, selectedKey, ep, direct.save(), direct, null);
+    }
+
+    private JSONObject playDirect(JSONObject origin, String source, int cid, String id, String site, String flag,
+                          String selectedKey, Episode ep, String token, DirectPlayback direct, Progress known) throws Exception {
+        if (!direct.matches(source, flag, ep.getUrl())) throw new IllegalStateException("直连剧集已变更，请返回详情重新选择");
+        return launchBound(origin, null, source, cid, id, site, flag, selectedKey, ep, null, token, direct, known, null);
     }
 
     private JSONObject launchBound(JSONObject origin, GuanyingCatalog.Session owner, String source, int cid, String id,
-                                   String site, String flag, String selectedKey, Episode ep, String nextName, String token) throws Exception {
-        Progress p = progress(origin);
+                                   String site, String flag, String selectedKey, Episode ep, String nextName, String token,
+                                   DirectPlayback direct, Progress known, Result checkedDetail) throws Exception {
+        GuanyingActivity screen = (GuanyingActivity) activity;
+        GuanyingActivity.Presentation request = screen.requestPresentation();
+        if (request == null || !catalog.enabled().contains(source)) throw new IllegalStateException("播放来源已切换，请重新选择");
+        Progress p = known == null ? progress(origin) : known;
         long position = -1;
         if (p != null && p.history.getPosition() > 0 && !LibraryEpisodes.complete(p.history)
                 && selectedKey.equals(episodeKey(origin, p))) position = p.history.getPosition();
+        if (selectedKey.equals(request.seekKey()) && request.seekPosition() >= 0) position = request.seekPosition();
+        Result detail = direct != null ? direct.detail() : checkedDetail != null ? checkedDetail : catalog.takeDetail(owner, site, id);
+        if (detail != null && !selectedInDetail(detail, id, flag, ep)) {
+            if (direct != null) throw new IllegalStateException("直连线路的集名或地址已更新，请重新选择");
+            detail = null;
+        }
+        Result media = direct == null ? null : direct.player(flag, ep.getUrl());
+        History history = p != null && p.history.getCid() == cid && nativeKey(cid, site, id).equals(p.history.getKey()) ? p.history : null;
+        String handoff = GuanyingPlaybackHandoff.put(cid, site, id, flag, LibraryEpisodes.fingerprint(ep.getUrl()),
+                new GuanyingPlaybackHandoff.Snapshot(request.id(), direct, detail, media, history));
         long start = position;
         FutureTask<Void> launch = new FutureTask<>(() -> {
-            if (closed || activity.isFinishing() || activity.isDestroyed() || !activity.hasWindowFocus()
-                    || (activity instanceof GuanyingActivity screen && !screen.canChangeRuntime())
-                    || cid < 0 || (token == null && (GuanyingCatalog.currentResident() != owner || VodConfig.getCid() != cid)))
+            if (closed || !activity.hasWindowFocus() || !screen.canChangeRuntime() || cid < 0
+                    || (direct == null && (GuanyingCatalog.currentResident() != owner || VodConfig.getCid() != cid)))
                 throw new IllegalStateException("请返回影片详情后继续播放");
-            Runnable player = () -> VideoActivity.startEpisode(activity, site, id, origin.optString("title"), origin.optString("poster"),
-                    cid, flag, ep.getName(), ep.getUrl(), start, token);
-            if (activity instanceof GuanyingActivity screen) screen.openPlaybackScreen(player);
-            else player.run();
+            screen.withPlaybackPresentation(request, source, () -> screen.openPlaybackScreen(() ->
+                    VideoActivity.startEpisode(activity, site, id, origin.optString("title"), origin.optString("poster"),
+                            cid, flag, ep.getName(), ep.getUrl(), start, token, handoff)));
             return null;
         });
-        activity.runOnUiThread(launch);
-        try { launch.get(); }
-        catch (ExecutionException e) {
-            if (e.getCause() instanceof Exception cause) throw cause;
-            throw e;
-        }
+        java.util.concurrent.Callable<Void> present = () -> {
+            activity.runOnUiThread(launch);
+            try { return launch.get(); }
+            catch (ExecutionException e) {
+                if (e.getCause() instanceof Exception cause) throw cause;
+                throw e;
+            } finally { launch.cancel(false); }
+        };
+        if (owner == null) present.call();
+        else catalog.readResident(owner, present);
+        rememberSelection(origin, source, site, id, flag, selectedKey, ep.getName(), token, nextName);
+        return new JSONObject().put("playing", true);
+    }
+
+    static boolean selectedInDetail(Result result, String id, String flag, Episode selected) {
+        if (result.getList().size() != 1 || !id.equals(result.getVod().getId())) return false;
+        for (Flag line : result.getVod().getFlags()) if (flag.equals(line.getFlag()) && line.getEpisodes() != null)
+            for (Episode ep : line.getEpisodes()) if (selected.getName().equals(ep.getName()) && selected.getUrl().equals(ep.getUrl())) return true;
+        return false;
+    }
+
+    void rememberSelection(JSONObject origin, String source, String site, String id, String flag, String episodeKey,
+                           String episodeName, String token, String nextName) throws JSONException {
         JSONObject binding = new JSONObject().put("source", source).put("site", site).put("id", id).put("flag", flag)
-                .put("episodeKey", selectedKey).put("episodeName", ep.getName()).put("directToken", token)
+                .put("episodeKey", episodeKey).put("episodeName", episodeName).put("directToken", token)
                 .put("at", System.currentTimeMillis()).put("origin", card(origin));
         if (nextName != null && !nextName.isEmpty()) binding.put("nextEpisodeName", nextName);
         remember(origin, binding);
-        return new JSONObject().put("playing", true);
     }
 
     private String sourceName(String source) throws Exception {
@@ -364,7 +398,8 @@ public final class GuanyingLibrary {
                 String physicalSource = p.binding.getString("source");
                 if (p.binding.has("directToken")) return resumeDirect(stored, p, episodeKey(stored, p));
                 GuanyingCatalog.Session owner = catalog.openSiteForPlay(physicalSource, originalSite);
-                return playBound(stored, owner, physicalId, originalSite, p.history.getVodFlag(), episodeKey(stored, p), p.history.getEpisode(), null);
+                return launchBound(stored, owner, physicalSource, p.history.getCid(), physicalId, originalSite, p.history.getVodFlag(),
+                        episodeKey(stored, p), p.history.getEpisode(), null, null, null, p, null);
             }
         }
         JSONObject data = detail(source, site, id);
@@ -398,11 +433,12 @@ public final class GuanyingLibrary {
         if (DirectPlayback.saved(token)) {
             DirectPlayback saved = DirectPlayback.load(token, cid, siteKey, id);
             if (key.equals(episodeKey(origin, p)) && saved.matches(source, flag, p.history.getEpisodeUrl()))
-                return playDirect(origin, source, cid, id, siteKey, flag, key, p.history.getEpisode(), token);
+                return playDirect(origin, source, cid, id, siteKey, flag, key, p.history.getEpisode(), token, saved, p);
             Map<String, Episode> episodes = originalLine(saved.detail(), id, flag, work(origin));
-            if (matchesResume(origin, p, key, episodes)) return playDirect(origin, source, cid, id, siteKey, flag, key, episodes.get(key), token);
+            if (matchesResume(origin, p, key, episodes)) return playDirect(origin, source, cid, id, siteKey, flag, key, episodes.get(key), token, saved, p);
         }
         // Playlists are bounded. The history keeps the permanent identity, so reopen only its original site and VOD.
+        if (activity instanceof GuanyingActivity screen) screen.requireCatalogLock();
         GuanyingCatalog.Provider provider = catalog.provider(source);
         SourceManifest.Source manifest = source.equals("qist") ? catalog.manifests.bundled() : null;
         if (manifest == null || manifest.sites().stream().noneMatch(site -> site.getKey().equals(siteKey)))
@@ -413,7 +449,7 @@ public final class GuanyingLibrary {
             if (!matchesResume(origin, p, key, episodes)) continue;
             DirectPlayback binding = DirectPlayback.capture(source, cid, site, manifest.reader(), id, flag,
                     origin.optString("title"), origin.optString("poster"), episodes);
-            if (binding != null) return playDirect(origin, source, cid, id, siteKey, flag, key, episodes.get(key), binding.save());
+            if (binding != null) return playDirect(origin, source, cid, id, siteKey, flag, key, episodes.get(key), binding.save(), binding, p);
         }
         throw new IllegalStateException("原线路或剧集已更新，请返回影片详情重新选择");
     }
@@ -601,12 +637,14 @@ public final class GuanyingLibrary {
             } else {
                 GuanyingCatalog.Session session = catalog.openSiteForPlay(source, site);
                 if (catalog.cid(source) != current.getCid()) return fallback;
-                Map<String, Episode> line = originalLine(catalog.playbackDetail(session, site, id), id, current.getVodFlag(), work(hero.origin));
+                Result detail = catalog.playbackDetail(session, site, id);
+                Map<String, Episode> line = originalLine(detail, id, current.getVodFlag(), work(hero.origin));
                 if (!matchesResume(hero.origin, progress, hero.episodeKey, line)) return fallback;
-                playBound(hero.origin, session, id, site, current.getVodFlag(), hero.episodeKey, line.get(hero.episodeKey), nextName(hero.episodeKey, line));
+                launchBound(hero.origin, session, source, current.getCid(), id, site, current.getVodFlag(), hero.episodeKey,
+                        line.get(hero.episodeKey), nextName(hero.episodeKey, line), null, null, progress, detail);
             }
             return new JSONObject().put("opened", true);
-        } catch (InterruptedException interrupted) {
+        } catch (InterruptedException | GuanyingActivity.NeedsCatalogLock interrupted) {
             throw interrupted;
         } catch (Exception unavailable) {
             return fallback;

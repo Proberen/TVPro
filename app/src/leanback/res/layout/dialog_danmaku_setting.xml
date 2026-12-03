@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:theme="@style/TVProPlayerSheetTheme"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/shape_danmaku_setting_panel"
+    android:background="@drawable/shape_player_child_sheet_panel"
     android:orientation="vertical">
 
     <androidx.appcompat.widget.LinearLayoutCompat
@@ -21,19 +22,20 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="@string/danmaku_setting"
-            android:textAppearance="?attr/textAppearanceHeadlineSmall"
-            android:textColor="@color/white" />
+            android:fontFamily="sans-serif-medium"
+            android:textSize="20sp"
+            android:textColor="@color/guanying_text" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/reset"
-            style="@style/Widget.Material3.Button.TonalButton"
+            style="@style/TVProPlayerSheetAction"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:focusable="true"
             android:focusableInTouchMode="true"
             android:nextFocusDown="@id/tabAppearance"
             android:text="@string/danmaku_reset"
-            android:textColor="@color/white" />
+            android:textColor="@color/guanying_text" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 

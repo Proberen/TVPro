@@ -112,6 +112,12 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     protected void initEvent() {
         binding.scan.setOnClickListener(v -> onScan());
         binding.refresh.setOnClickListener(v -> onRefresh());
+        binding.refresh.requestFocus();
+    }
+
+    @Override
+    protected boolean transparent() {
+        return true;
     }
 
     private void setRecyclerView() {

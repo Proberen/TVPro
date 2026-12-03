@@ -2,9 +2,10 @@
 <androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:theme="@style/TVProPlayerSheetTheme"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/shape_dialog_danmaku_sheet_glass_panel"
+    android:background="@drawable/shape_player_child_sheet_panel"
     android:orientation="vertical">
 
     <androidx.appcompat.widget.LinearLayoutCompat
@@ -22,16 +23,18 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="@string/danmaku_select"
-            android:textColor="@color/white"
-            android:textSize="16sp" />
+            android:textColor="@color/guanying_text"
+            android:fontFamily="sans-serif-medium"
+            android:textSize="20sp" />
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/search"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:layout_marginEnd="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/selector_control_sheet_button"
             android:focusable="true"
+            android:padding="8dp"
             android:src="@drawable/ic_action_search"
             android:visibility="gone" />
 
@@ -50,19 +53,21 @@
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/choose"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="@drawable/selector_control_sheet_button"
             android:focusable="true"
+            android:padding="8dp"
             android:src="@drawable/ic_action_choose" />
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/setting"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/selector_control_sheet_button"
             android:focusable="true"
+            android:padding="8dp"
             android:src="@drawable/ic_danmaku_setting" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>

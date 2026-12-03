@@ -12,6 +12,7 @@ import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -38,6 +39,7 @@ import com.fongmi.android.tv.player.diagnostic.PanDiagnosticVerdict;
 import com.fongmi.android.tv.player.diagnostic.PanEndpoint;
 import com.fongmi.android.tv.player.diagnostic.PanEndpointParser;
 import com.fongmi.android.tv.player.diagnostic.PanNetworkDiagnosticRunner;
+import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
@@ -56,14 +58,7 @@ import java.util.Map;
 
 public final class PanNetworkDiagnosticDialog extends DialogFragment implements PanNetworkDiagnosticRunner.Listener {
 
-    private static final int BLUE = Color.rgb(26, 115, 232);
-    private static final int BLUE_DARK = Color.rgb(23, 78, 166);
-    private static final int TEXT = Color.rgb(32, 33, 36);
-    private static final int SECONDARY = Color.rgb(95, 99, 104);
-    private static final int BORDER = Color.rgb(218, 220, 224);
-    private static final int SURFACE = Color.rgb(248, 249, 250);
-    private static final int SUCCESS = Color.rgb(24, 128, 56);
-    private static final int WARNING = Color.rgb(180, 93, 0);
+    private Palette palette;
     private PlayerManager player;
     private PanNetworkDiagnosticRunner runner;
     private PanEndpoint endpoint;
@@ -107,10 +102,11 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
+        palette = new Palette(Util.isLeanback() && requireActivity() instanceof VideoActivity);
         runner = new PanNetworkDiagnosticRunner();
         root = vertical(0);
         root.setPadding(dp(Util.isLeanback() ? 24 : 18), dp(Util.isLeanback() ? 20 : 16), dp(Util.isLeanback() ? 24 : 18), dp(Util.isLeanback() ? 18 : 14));
-        root.setBackground(round(Color.WHITE, 18, 0, Color.TRANSPARENT));
+        root.setBackground(round(palette.background, 18, 0, Color.TRANSPARENT));
         addHeader();
         contentScroll = new ScrollView(requireContext());
         contentScroll.setFillViewport(false);
@@ -130,7 +126,7 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
         root.addView(resultFooter, footerParams);
         resolveEndpoint();
         showConfig();
-        Dialog dialog = new MaterialAlertDialogBuilder(requireActivity(), R.style.ThemeOverlay_WebHTV_LightDialog).setView(root).create();
+        Dialog dialog = new MaterialAlertDialogBuilder(requireActivity(), palette.tvPlayer ? 0 : R.style.ThemeOverlay_WebHTV_LightDialog).setView(root).create();
         dialog.setCanceledOnTouchOutside(false);
         return dialog;
     }
@@ -157,7 +153,7 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
 
     private void addHeader() {
         LinearLayout bar = horizontal(Gravity.CENTER_VERTICAL);
-        TextView title = text(getString(R.string.pan_diagnostic_title), 18, TEXT, true);
+        TextView title = text(getString(R.string.pan_diagnostic_title), 18, palette.text, true);
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         MaterialButton close = button("关闭", false, view -> {
             if (running) cancelTest();
@@ -167,7 +163,7 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
         closeParams.leftMargin = dp(10);
         bar.addView(close, closeParams);
         root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
-        subtitle = text("定位源站、代理、App供数与播放层瓶颈", 12, SECONDARY, false);
+        subtitle = text("定位源站、代理、App供数与播放层瓶颈", 12, palette.secondary, false);
         root.addView(subtitle, matchWrap(0, 0));
     }
 
@@ -188,7 +184,7 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
         modeTabs.setTabMode(TabLayout.MODE_FIXED);
         modeTabs.setTabGravity(TabLayout.GRAVITY_FILL);
         styleTabs(modeTabs);
-        modeTabs.setTabRippleColor(ColorStateList.valueOf(Color.TRANSPARENT));
+
         modeTabs.addTab(modeTabs.newTab().setText("快速"), false);
         modeTabs.addTab(modeTabs.newTab().setText("标准"), false);
         modeTabs.addTab(modeTabs.newTab().setText("深度"), false);
@@ -208,12 +204,12 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
         if (Util.isLeanback()) {
             LinearLayout options = horizontal(Gravity.TOP);
             LinearLayout strengthColumn = vertical(0);
-            strengthColumn.addView(text("测试强度", 14, TEXT, true), matchWrap(0, 5));
+            strengthColumn.addView(text("测试强度", 14, palette.text, true), matchWrap(0, 5));
             strengthColumn.addView(modeTabs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
             options.addView(strengthColumn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
             LinearLayout threadColumn = vertical(0);
-            threadColumn.addView(text("线程模式", 14, TEXT, true), matchWrap(0, 5));
+            threadColumn.addView(text("线程模式", 14, palette.text, true), matchWrap(0, 5));
             LinearLayout.LayoutParams threadColumnParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
             threadColumnParams.leftMargin = dp(14);
             options.addView(threadColumn, threadColumnParams);
@@ -226,14 +222,14 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
             addThreadSelector(null);
         }
 
-        estimate = text("", Util.isLeanback() ? 12 : 13, TEXT, false);
+        estimate = text("", Util.isLeanback() ? 12 : 13, palette.text, false);
         estimate.setPadding(dp(14), dp(Util.isLeanback() ? 9 : 12), dp(14), dp(Util.isLeanback() ? 9 : 12));
-        estimate.setBackground(round(SURFACE, 10, 1, BORDER));
+        estimate.setBackground(round(palette.surface, 10, 1, palette.border));
         content.addView(estimate, matchWrap(10, 0));
         updateEstimate();
 
         if (!Util.isLeanback()) {
-            TextView notice = text("为避免播放器与测速争抢同一链路，开始后会暂停播放；结束、取消或失败时自动恢复。请求强制直连，不使用系统代理或电脑翻墙代理。", 12, SECONDARY, false);
+            TextView notice = text("为避免播放器与测速争抢同一链路，开始后会暂停播放；结束、取消或失败时自动恢复。请求强制直连，不使用系统代理或电脑翻墙代理。", 12, palette.secondary, false);
             notice.setLineSpacing(dp(2), 1f);
             content.addView(notice, matchWrap(8, 0));
         }
@@ -253,7 +249,7 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
         selectorTabs.setTabMode(TabLayout.MODE_FIXED);
         selectorTabs.setTabGravity(TabLayout.GRAVITY_FILL);
         styleTabs(selectorTabs);
-        selectorTabs.setTabRippleColor(ColorStateList.valueOf(Color.TRANSPARENT));
+
         selectorTabs.addTab(selectorTabs.newTab().setText("单线程测试"), false);
         selectorTabs.addTab(selectorTabs.newTab().setText("多组对比"), false);
         ViewGroup target = tabParent == null ? content : tabParent;
@@ -261,13 +257,13 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
 
         singleThreadPanel = vertical(0);
         LinearLayout singleRow = horizontal(Gravity.CENTER_VERTICAL);
-        TextView singleLabel = text(Util.isLeanback() ? "线程数（1～256）" : "线程数", 13, TEXT, true);
+        TextView singleLabel = text(Util.isLeanback() ? "线程数（1～256）" : "线程数", 13, palette.text, true);
         singleRow.addView(singleLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         singleThreadInput = numberInput(String.valueOf(defaultThreads()), "单线程测试值，范围1到256");
         singleThreadInput.addTextChangedListener(new SimpleTextWatcher(this::updateEstimate));
         singleRow.addView(singleThreadInput, new LinearLayout.LayoutParams(dp(160), dp(Util.isLeanback() ? 44 : 48)));
         singleThreadPanel.addView(singleRow, matchWrap(Util.isLeanback() ? 2 : 5, 0));
-        if (!Util.isLeanback()) singleThreadPanel.addView(text("默认只执行这一种线程；可直接输入任意 1～256。", 12, SECONDARY, false), matchWrap(4, 0));
+        if (!Util.isLeanback()) singleThreadPanel.addView(text("默认只执行这一种线程；可直接输入任意 1～256。", 12, palette.secondary, false), matchWrap(4, 0));
         content.addView(singleThreadPanel, matchWrap(0, 0));
 
         multiThreadPanel = vertical(0);
@@ -312,7 +308,7 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
             addShortcut(shortcuts, "清空", () -> selectThreads(List.of()));
             multiThreadPanel.addView(shortcuts, matchWrap(8, 0));
         }
-        if (!Util.isLeanback()) multiThreadPanel.addView(text("只测试已勾选项；系统不会自动追加 1/2/4/8。", 12, SECONDARY, false), matchWrap(7, 0));
+        if (!Util.isLeanback()) multiThreadPanel.addView(text("只测试已勾选项；系统不会自动追加 1/2/4/8。", 12, palette.secondary, false), matchWrap(7, 0));
         content.addView(multiThreadPanel, matchWrap(0, 0));
 
         selectorTabs.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
@@ -332,14 +328,19 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
         EditText input = new EditText(requireContext());
         input.setText(value);
         input.setTextSize(16);
-        input.setTextColor(TEXT);
-        input.setHintTextColor(Color.rgb(128, 134, 139));
+        input.setTextColor(palette.text);
+        input.setHintTextColor(palette.tvPlayer ? palette.secondary : Color.rgb(128, 134, 139));
         input.setGravity(Gravity.CENTER);
         input.setSingleLine(true);
         input.setSelectAllOnFocus(true);
         input.setInputType(InputType.TYPE_CLASS_NUMBER);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});
-        input.setBackground(round(Color.WHITE, 8, 1, BORDER));
+        if (palette.tvPlayer) {
+            StateListDrawable background = new StateListDrawable();
+            background.addState(new int[]{android.R.attr.state_focused}, round(palette.surface, 8, 2, palette.accent));
+            background.addState(new int[]{}, round(palette.surface, 8, 1, palette.border));
+            input.setBackground(background);
+        } else input.setBackground(round(Color.WHITE, 8, 1, palette.border));
         input.setContentDescription(description);
         input.setFocusable(true);
         input.setFocusableInTouchMode(true);
@@ -355,9 +356,19 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
         chip.setMinHeight(dp(Util.isLeanback() ? 40 : 48));
         chip.setMinimumHeight(dp(Util.isLeanback() ? 40 : 48));
         chip.setTextSize(Util.isLeanback() ? 13 : 14);
-        chip.setTextColor(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}}, new int[]{Color.WHITE, BLUE_DARK}));
-        chip.setChipBackgroundColor(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}}, new int[]{BLUE, Color.WHITE}));
-        chip.setChipStrokeColor(ColorStateList.valueOf(Color.rgb(138, 180, 248)));
+        if (palette.tvPlayer) {
+            int[][] states = {new int[]{android.R.attr.state_focused}, new int[]{android.R.attr.state_checked}, new int[]{}};
+            ColorStateList label = new ColorStateList(states, new int[]{palette.onAccent, palette.text, palette.text});
+            chip.setTextColor(label);
+            chip.setCheckedIconTint(label);
+            chip.setChipBackgroundColor(new ColorStateList(states, new int[]{palette.accent, palette.selectedFill, palette.surface}));
+            chip.setChipStrokeColor(ColorStateList.valueOf(palette.border));
+        } else {
+            int[][] states = {new int[]{android.R.attr.state_checked}, new int[]{}};
+            chip.setTextColor(new ColorStateList(states, new int[]{Color.WHITE, palette.emphasis}));
+            chip.setChipBackgroundColor(new ColorStateList(states, new int[]{palette.accent, Color.WHITE}));
+            chip.setChipStrokeColor(ColorStateList.valueOf(Color.rgb(138, 180, 248)));
+        }
         chip.setChipStrokeWidth(dp(1));
         chip.setContentDescription(value + "线程");
         chip.setOnCheckedChangeListener((button, isChecked) -> {
@@ -401,18 +412,18 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
     private void addSummaryCard() {
         LinearLayout card = vertical(Util.isLeanback() ? 3 : 7);
         card.setPadding(dp(13), dp(Util.isLeanback() ? 8 : 10), dp(13), dp(Util.isLeanback() ? 8 : 10));
-        card.setBackground(round(Color.rgb(232, 240, 254), 12, 0, Color.TRANSPARENT));
+        card.setBackground(round(palette.selectedFill, 12, 0, Color.TRANSPARENT));
         if (endpoint == null) {
-            card.addView(text("未识别到可诊断的 HTTP 播放地址", 15, WARNING, true));
-            card.addView(text("请在网盘、HTTP直链或 M3U8 等资源正在播放时打开。", 13, SECONDARY, false));
+            card.addView(text("未识别到可诊断的 HTTP 播放地址", 15, palette.warning, true));
+            card.addView(text("请在网盘、HTTP直链或 M3U8 等资源正在播放时打开。", 13, palette.secondary, false));
         } else {
-            card.addView(text(endpoint.provider().label() + " · " + player.getPlayerText(), 16, BLUE_DARK, true));
+            card.addView(text(endpoint.provider().label() + " · " + player.getPlayerText(), 16, palette.emphasis, true));
             String route = endpoint.hasDirectUpstream() ? endpoint.playbackHost() + " → " + endpoint.upstreamHost() : endpoint.playbackHost() + "（直链）";
             if (Util.isLeanback()) {
-                card.addView(text("链路 " + route + "    ·    资源需求 " + requiredText() + "    ·    Go线程 " + configuredThreadsText(), 13, SECONDARY, false));
+                card.addView(text("链路 " + route + "    ·    资源需求 " + requiredText() + "    ·    Go线程 " + configuredThreadsText(), 13, palette.secondary, false));
             } else {
-                card.addView(text("链路  " + route, 13, SECONDARY, false));
-                card.addView(text("资源需求  " + requiredText() + "    当前Go线程  " + configuredThreadsText(), 13, SECONDARY, false));
+                card.addView(text("链路  " + route, 13, palette.secondary, false));
+                card.addView(text("资源需求  " + requiredText() + "    当前Go线程  " + configuredThreadsText(), 13, palette.secondary, false));
             }
         }
         content.addView(card, matchWrap(0, 0));
@@ -440,7 +451,7 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
         long bytes = PanBenchmarkPlan.estimateTotalBytes(required, threads, mode, 0)
                 + PanBenchmarkPlan.roundBudgetBytes(required, 1, mode)
                 + PanBenchmarkPlan.roundBudgetBytes(required, maxThreads, mode);
-        new MaterialAlertDialogBuilder(requireContext(), R.style.ThemeOverlay_WebHTV_LightDialog)
+        new MaterialAlertDialogBuilder(requireContext(), palette.tvPlayer ? 0 : R.style.ThemeOverlay_WebHTV_LightDialog)
                 .setTitle("确认高线程诊断")
                 .setMessage("将测试到 " + maxThreads + " 线程，预计流量上限约 " + PanNetworkDiagnosticRunner.formatBytes(bytes) + "。高线程可能增加耗电、内存占用，并触发源站或网盘限流、风控。")
                 .setNegativeButton("返回调整", null)
@@ -467,26 +478,26 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
     private void showRunning() {
         hideResultFooter();
         content.removeAllViews();
-        stage = text("准备诊断…", 16, TEXT, true);
+        stage = text("准备诊断…", 16, palette.text, true);
         content.addView(stage, matchWrap(2, 0));
         progress = new LinearProgressIndicator(requireContext());
         progress.setIndeterminate(false);
         progress.setMax(1000);
         progress.setProgress(0);
         progress.setTrackThickness(dp(7));
-        progress.setIndicatorColor(BLUE);
-        progress.setTrackColor(Color.rgb(220, 227, 239));
+        progress.setIndicatorColor(palette.accent);
+        progress.setTrackColor(palette.tvPlayer ? palette.border : Color.rgb(220, 227, 239));
         content.addView(progress, matchHeight(13, 0, 22));
-        liveSpeed = text("0.00 Mbps", 30, BLUE_DARK, true);
+        liveSpeed = text("0.00 Mbps", 30, palette.emphasis, true);
         liveSpeed.setGravity(Gravity.CENTER);
         content.addView(liveSpeed, matchWrap(18, 0));
-        liveMeta = text("正在建立真实请求…", 13, SECONDARY, false);
+        liveMeta = text("正在建立真实请求…", 13, palette.secondary, false);
         liveMeta.setGravity(Gravity.CENTER);
         content.addView(liveMeta, matchWrap(5, 0));
-        graph = new SpeedGraphView(requireContext());
+        graph = new SpeedGraphView(requireContext(), palette);
         graph.setContentDescription("实时吞吐趋势图");
         content.addView(graph, matchHeight(18, 0, 150));
-        TextView note = text("进度按实际测试轮次计算；鉴权、Range或限流异常会记录到对应层，不会盲目重试，也不会把HTTP错误误判成网速慢。", 12, SECONDARY, false);
+        TextView note = text("进度按实际测试轮次计算；鉴权、Range或限流异常会记录到对应层，不会盲目重试，也不会把HTTP错误误判成网速慢。", 12, palette.secondary, false);
         content.addView(note, matchWrap(12, 0));
         MaterialButton cancel = button("取消诊断", false, v -> cancelTest());
         content.addView(cancel, matchHeight(16, 0, 50));
@@ -546,9 +557,9 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
         content.removeAllViews();
         LinearLayout card = vertical(8);
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
-        card.setBackground(round(Color.rgb(253, 235, 236), 12, 1, Color.rgb(242, 184, 181)));
-        card.addView(text("诊断已停止", 18, Color.rgb(197, 34, 31), true));
-        card.addView(text(message, 14, TEXT, false));
+        card.setBackground(round(palette.tvPlayer ? 0xFF38282A : Color.rgb(253, 235, 236), 12, 1, palette.tvPlayer ? 0xFF895956 : Color.rgb(242, 184, 181)));
+        card.addView(text("诊断已停止", 18, palette.error, true));
+        card.addView(text(message, 14, palette.text, false));
         content.addView(card, matchWrap(4, 0));
         MaterialButton retry = button("返回设置", true, v -> showConfig());
         content.addView(retry, matchHeight(18, 0, 50));
@@ -559,15 +570,15 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
     private void showResult(PanNetworkDiagnosticRunner.Report report) {
         content.removeAllViews();
         PanDiagnosticVerdict.Result verdict = report.verdict();
-        int color = verdict.cause() == PanDiagnosticVerdict.Cause.SUFFICIENT ? SUCCESS : verdict.cause() == PanDiagnosticVerdict.Cause.INCONCLUSIVE ? WARNING : Color.rgb(197, 34, 31);
+        int color = verdict.cause() == PanDiagnosticVerdict.Cause.SUFFICIENT ? palette.success : verdict.cause() == PanDiagnosticVerdict.Cause.INCONCLUSIVE ? palette.warning : palette.error;
         LinearLayout verdictCard = vertical(4);
         verdictCard.setPadding(dp(13), dp(10), dp(13), dp(10));
         verdictCard.setBackground(round(withAlpha(color, 22), 12, 1, withAlpha(color, 75)));
         verdictCard.addView(text(resultTitle(report), 18, color, true));
-        verdictCard.addView(text(resultExplanation(report), 13, TEXT, false));
+        verdictCard.addView(text(resultExplanation(report), 13, palette.text, false));
         verdictCard.addView(text(report.repeats() + "轮中位数 · 证据稳定性 " + PanNetworkDiagnosticRunner.confidenceText(report.evidenceConfidence())
                 + " · 结论置信度 " + PanNetworkDiagnosticRunner.confidenceText(verdict.confidence())
-                + " · 安全需求约 " + PanNetworkDiagnosticRunner.formatMbps((long) (report.requiredBitsPerSecond() * 1.25d)), 11, SECONDARY, false));
+                + " · 安全需求约 " + PanNetworkDiagnosticRunner.formatMbps((long) (report.requiredBitsPerSecond() * 1.25d)), 11, palette.secondary, false));
         content.addView(verdictCard, matchWrap(0, 0));
 
         addResultSectionTitle("分层证据链");
@@ -593,13 +604,13 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
             }
         }
         if (!report.proxies().isEmpty()) {
-            TextView recommendation = text(threadRecommendation(report), 13, BLUE_DARK, true);
+            TextView recommendation = text(threadRecommendation(report), 13, palette.emphasis, true);
             recommendation.setPadding(dp(11), dp(8), dp(11), dp(8));
-            recommendation.setBackground(round(Color.rgb(232, 240, 254), 10, 0, Color.TRANSPARENT));
+            recommendation.setBackground(round(palette.selectedFill, 10, 0, Color.TRANSPARENT));
             content.addView(recommendation, matchWrap(7, 0));
         }
 
-        TextView privacy = text("各轮使用远距独立Range，避免Go缓存污染；完整证据可复制查看。", 11, SECONDARY, false);
+        TextView privacy = text("各轮使用远距独立Range，避免Go缓存污染；完整证据可复制查看。", 11, palette.secondary, false);
         privacy.setLineSpacing(dp(2), 1f);
         content.addView(privacy, matchWrap(8, 0));
 
@@ -633,22 +644,22 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
     private void addLayer(String name, long speed, long required, String detail) {
         LinearLayout card = vertical(2);
         card.setPadding(dp(12), dp(8), dp(12), dp(8));
-        card.setBackground(round(SURFACE, 10, 1, BORDER));
+        card.setBackground(round(palette.surface, 10, 1, palette.border));
         LinearLayout top = horizontal(Gravity.CENTER_VERTICAL);
-        top.addView(text(name, 13, TEXT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        top.addView(text(name, 13, palette.text, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         String value = speed <= 0 ? "观察项" : PanNetworkDiagnosticRunner.formatMbps(speed);
-        int color = speed <= 0 ? SECONDARY : speed >= required * 1.25d ? SUCCESS : speed >= required ? WARNING : Color.rgb(197, 34, 31);
+        int color = speed <= 0 ? palette.secondary : speed >= required * 1.25d ? palette.success : speed >= required ? palette.warning : palette.error;
         top.addView(text(value, 13, color, true));
         card.addView(top);
-        card.addView(text(detail, 11, SECONDARY, false));
+        card.addView(text(detail, 11, palette.secondary, false));
         content.addView(card, matchWrap(5, 0));
     }
 
     private void addObservationRow(String name, String detail) {
         LinearLayout row = horizontal(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(4), dp(6), dp(4), dp(3));
-        row.addView(text(name, 12, TEXT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView value = text(detail, 11, SECONDARY, false);
+        row.addView(text(name, 12, palette.text, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView value = text(detail, 11, palette.secondary, false);
         value.setGravity(Gravity.END);
         row.addView(value);
         content.addView(row);
@@ -657,8 +668,8 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
     private void addMetricRow(String label, String value, String note) {
         LinearLayout row = horizontal(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(4), dp(8), dp(4), dp(8));
-        row.addView(text(label, 13, TEXT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView metric = text(value + " · " + note, 13, SECONDARY, false);
+        row.addView(text(label, 13, palette.text, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView metric = text(value + " · " + note, 13, palette.secondary, false);
         metric.setGravity(Gravity.END);
         row.addView(metric);
         content.addView(row);
@@ -874,12 +885,12 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
     }
 
     private void addSectionTitle(String value) {
-        TextView title = text(value, 14, TEXT, true);
+        TextView title = text(value, 14, palette.text, true);
         content.addView(title, matchWrap(Util.isLeanback() ? 8 : 12, Util.isLeanback() ? 3 : 5));
     }
 
     private void addResultSectionTitle(String value) {
-        TextView title = text(value, 13, TEXT, true);
+        TextView title = text(value, 13, palette.text, true);
         content.addView(title, matchWrap(8, 2));
     }
 
@@ -902,15 +913,22 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
         button.setCornerRadius(dp(9));
         button.setFocusable(true);
         button.setFocusableInTouchMode(Util.isLeanback());
-        button.setTextColor(ColorStateList.valueOf(primary ? Color.WHITE : BLUE_DARK));
-        button.setBackgroundTintList(ColorStateList.valueOf(primary ? BLUE : Color.WHITE));
-        button.setStrokeColor(ColorStateList.valueOf(primary ? BLUE : Color.rgb(138, 180, 248)));
+        if (palette.tvPlayer) {
+            int[][] states = {new int[]{-android.R.attr.state_enabled}, new int[]{android.R.attr.state_focused}, new int[]{}};
+            button.setTextColor(new ColorStateList(states, new int[]{palette.secondary, palette.onAccent, palette.text}));
+            button.setBackgroundTintList(new ColorStateList(states, new int[]{palette.surface, palette.accent, primary ? palette.selectedFill : palette.surface}));
+            button.setStrokeColor(ColorStateList.valueOf(palette.border));
+        } else {
+            button.setTextColor(ColorStateList.valueOf(primary ? Color.WHITE : palette.emphasis));
+            button.setBackgroundTintList(ColorStateList.valueOf(primary ? palette.accent : Color.WHITE));
+            button.setStrokeColor(ColorStateList.valueOf(primary ? palette.accent : Color.rgb(138, 180, 248)));
+        }
         button.setStrokeWidth(dp(1));
         button.setOnFocusChangeListener((v, focused) -> {
             v.animate().scaleX(focused ? 1.035f : 1f).scaleY(focused ? 1.035f : 1f).setDuration(100).start();
-            if (!primary) {
-                button.setTextColor(ColorStateList.valueOf(focused ? Color.WHITE : BLUE_DARK));
-                button.setBackgroundTintList(ColorStateList.valueOf(focused ? BLUE : Color.WHITE));
+            if (!palette.tvPlayer && !primary) {
+                button.setTextColor(ColorStateList.valueOf(focused ? Color.WHITE : palette.emphasis));
+                button.setBackgroundTintList(ColorStateList.valueOf(focused ? palette.accent : Color.WHITE));
             }
         });
         button.setOnClickListener(listener);
@@ -949,9 +967,10 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
     }
 
     private void styleTabs(TabLayout tabs) {
-        tabs.setSelectedTabIndicatorColor(BLUE);
-        tabs.setTabTextColors(SECONDARY, BLUE);
-        if (Util.isLeanback()) tabs.setBackground(round(SURFACE, 9, 1, BORDER));
+        tabs.setTabRippleColor(ColorStateList.valueOf(palette.tvPlayer ? withAlpha(palette.accent, 96) : Color.TRANSPARENT));
+        tabs.setSelectedTabIndicatorColor(palette.accent);
+        tabs.setTabTextColors(palette.secondary, palette.accent);
+        if (Util.isLeanback()) tabs.setBackground(round(palette.surface, 9, 1, palette.border));
     }
 
     private LinearLayout.LayoutParams matchWrap(int top, int bottom) {
@@ -1002,6 +1021,38 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
         @Override public void afterTextChanged(android.text.Editable s) { }
     }
 
+    private static final class Palette {
+        final boolean tvPlayer;
+        final int accent;
+        final int emphasis;
+        final int text;
+        final int secondary;
+        final int border;
+        final int surface;
+        final int background;
+        final int onAccent;
+        final int selectedFill;
+        final int success;
+        final int warning;
+        final int error;
+
+        Palette(boolean tvPlayer) {
+            this.tvPlayer = tvPlayer;
+            accent = tvPlayer ? 0xFFF6F2E9 : Color.rgb(26, 115, 232);
+            emphasis = tvPlayer ? 0xFFF4F1EA : Color.rgb(23, 78, 166);
+            text = tvPlayer ? 0xFFF4F1EA : Color.rgb(32, 33, 36);
+            secondary = tvPlayer ? 0xFFC2C0BD : Color.rgb(95, 99, 104);
+            border = tvPlayer ? 0xFF4E5057 : Color.rgb(218, 220, 224);
+            surface = tvPlayer ? 0xFF202125 : Color.rgb(248, 249, 250);
+            background = tvPlayer ? 0xFF17181C : Color.WHITE;
+            onAccent = tvPlayer ? 0xFF17181C : Color.WHITE;
+            selectedFill = tvPlayer ? 0xFF383A40 : Color.rgb(232, 240, 254);
+            success = tvPlayer ? 0xFFA1D8C3 : Color.rgb(24, 128, 56);
+            warning = tvPlayer ? 0xFFEBBE80 : Color.rgb(180, 93, 0);
+            error = tvPlayer ? 0xFFF2A5A1 : Color.rgb(197, 34, 31);
+        }
+    }
+
     private static final class SpeedGraphView extends View {
 
         private final Paint grid = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1009,18 +1060,18 @@ public final class PanNetworkDiagnosticDialog extends DialogFragment implements 
         private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
         private List<Long> samples = new ArrayList<>();
 
-        private SpeedGraphView(Context context) {
+        private SpeedGraphView(Context context, Palette palette) {
             super(context);
-            grid.setColor(Color.rgb(232, 234, 237));
+            grid.setColor(palette.tvPlayer ? palette.border : Color.rgb(232, 234, 237));
             grid.setStrokeWidth(1f);
-            line.setColor(BLUE);
+            line.setColor(palette.accent);
             line.setStyle(Paint.Style.STROKE);
             line.setStrokeWidth(context.getResources().getDisplayMetrics().density * 2.2f);
             line.setStrokeCap(Paint.Cap.ROUND);
             line.setStrokeJoin(Paint.Join.ROUND);
-            fill.setColor(Color.argb(34, Color.red(BLUE), Color.green(BLUE), Color.blue(BLUE)));
+            fill.setColor(Color.argb(34, Color.red(palette.accent), Color.green(palette.accent), Color.blue(palette.accent)));
             fill.setStyle(Paint.Style.FILL);
-            setBackground(roundStatic(Color.rgb(248, 249, 250), context.getResources().getDisplayMetrics().density * 10, Color.rgb(218, 220, 224)));
+            setBackground(roundStatic(palette.surface, context.getResources().getDisplayMetrics().density * 10, palette.border));
         }
 
         private void setSamples(List<Long> values) {

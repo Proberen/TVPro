@@ -207,17 +207,23 @@ public class SiteViewModel extends ViewModel {
                 result -> {
                     if (taskId.get() != currentId) return;
                     if (onSuccess != null) onSuccess.accept(result);
-                    liveData.postValue(result);
+                    deliver(type, taskId, currentId, liveData, result);
                 },
                 error -> {
                     if (taskId.get() != currentId) return;
                     if (error instanceof CancellationException) return;
                     if (onError != null) onError.accept(error);
-                    if (error instanceof ExtractException) liveData.postValue(Result.error(error.getMessage()));
-                    else liveData.postValue(Result.empty());
+                    deliver(type, taskId, currentId, liveData, error instanceof ExtractException ? Result.error(error.getMessage()) : Result.empty());
                     error.printStackTrace();
                 }
         ), MoreExecutors.directExecutor());
+    }
+
+    private void deliver(TaskType type, AtomicInteger taskId, int current, MutableLiveData<Result> target, Result value) {
+        if (type == TaskType.PLAYER || type == TaskType.RESULT) {
+            // A newer episode may have started between worker completion and main-loop delivery.
+            App.post(() -> { if (current == taskId.get()) target.setValue(value); });
+        } else target.postValue(value);
     }
 
     public int stopSearch() {

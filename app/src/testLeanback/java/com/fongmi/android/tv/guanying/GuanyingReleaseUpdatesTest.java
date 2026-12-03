@@ -10,8 +10,9 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowPackageManager;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -108,7 +109,8 @@ public class GuanyingReleaseUpdatesTest {
         Application app = RuntimeEnvironment.getApplication();
         PackageInfo installed = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
         installed.versionName = "0.3.0";
-        Shadows.shadowOf(app.getPackageManager()).installPackage(installed);
+        ShadowPackageManager packages = Shadow.extract(app.getPackageManager());
+        packages.installPackage(installed);
         CountDownLatch started = new CountDownLatch(1), complete = new CountDownLatch(1);
         AtomicInteger downloads = new AtomicInteger();
         String metadata = release(asset()).toString();

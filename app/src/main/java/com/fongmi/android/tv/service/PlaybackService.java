@@ -1,10 +1,14 @@
 package com.fongmi.android.tv.service;
 
+import android.app.Activity;
 import android.app.PendingIntent;
+import android.content.ComponentCallbacks2;
 import android.content.Intent;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -31,6 +35,8 @@ import com.fongmi.android.tv.event.ActionEvent;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.playback.PlaybackEventCollector;
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.player.PlaybackTrace;
+import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.player.engine.PlaySpec;
 import com.fongmi.android.tv.player.lyrics.DesktopLyricsWindow;
 import com.fongmi.android.tv.player.lyrics.LyricsLine;
@@ -46,6 +52,7 @@ import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
@@ -57,6 +64,24 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     private static final SessionCommand COMMAND_REPEAT = new SessionCommand(ActionEvent.REPEAT, Bundle.EMPTY);
 
     private static volatile boolean running;
+    private static final String PRIME_CATALOG = BuildConfig.APPLICATION_ID + ".PRIME_CATALOG";
+    private static final long CATALOG_WINDOW_MS = 15_000L;
+    // The ticket and the service are accessed on the main thread. No Activity binding is retained.
+    private static PlaybackService currentService;
+    private static WeakReference<Activity> resumedCatalog = new WeakReference<>(null);
+    private static CatalogWindow catalogWindow;
+    private static volatile boolean catalogIdle;
+
+    private static final class CatalogWindow {
+        final int task;
+        final String rid = PlaybackTrace.newRequestId();
+        final long deadline = SystemClock.elapsedRealtime() + CATALOG_WINDOW_MS;
+        final Runnable expire = () -> closeCatalogWindow(this, "timeout");
+        boolean requested;
+        boolean launching;
+
+        CatalogWindow(int task) { this.task = task; }
+    }
 
     private final List<PlayerCallback> playerCallbacks = new CopyOnWriteArrayList<>();
     private final IBinder binder = new LocalBinder();
@@ -66,12 +91,84 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     private DesktopLyricsWindow desktopLyrics;
     private Runnable onNewBinding;
     private boolean externalBound;
+    private boolean claimedByClient;
     private PlayerManager player;
     private String navigationKey;
     private Player exoPlayer;
 
     public static boolean isRunning() {
-        return running;
+        return running && !catalogIdle;
+    }
+
+    /** Called just before normal shutdown. The previous service and player are fully destroyed. */
+    public void offerCatalogWindow(int task) {
+        if (!isPlayerAvailable() || !player.isExo() || PlayerSetting.getPlayer() != PlayerSetting.EXO
+                || catalogWindow != null || playerCallbacks.size() != 1 || hasExternalClient()
+                || session == null || session.getConnectedControllers().stream().anyMatch(c -> !getPackageName().equals(c.getPackageName()))) return;
+        CatalogWindow window = new CatalogWindow(task);
+        catalogWindow = window;
+        App.post(window.expire, CATALOG_WINDOW_MS);
+        PlaybackTrace.perf(window.rid, "warm-offered");
+    }
+
+    public static void catalogResumed(Activity activity) {
+        resumedCatalog = new WeakReference<>(activity);
+        primeWhenCatalogIdle();
+    }
+
+    /** Marks only a library playback launch in this task; files and other destinations close the window. */
+    public static void catalogLaunchingPlayer(Activity activity) {
+        CatalogWindow window = catalogWindow;
+        if (window != null && window.task == activity.getTaskId() && resumedCatalog.get() == activity)
+            window.launching = PlayerSetting.getPlayer() == PlayerSetting.EXO;
+    }
+
+    public static void catalogPaused(Activity activity, boolean openingPlayer) {
+        if (resumedCatalog.get() != activity) return;
+        resumedCatalog.clear();
+        CatalogWindow window = catalogWindow;
+        if (window != null && !(openingPlayer && window.launching && window.requested))
+            closeCatalogWindow(window, "catalog-left");
+    }
+
+    private static void primeWhenCatalogIdle() {
+        CatalogWindow window = catalogWindow;
+        Activity activity = resumedCatalog.get();
+        if (window == null || currentService != null || window.requested || activity == null || activity.getTaskId() != window.task) return;
+        // The catalog restores its focus and completes a frame before an idle loop may build the empty session.
+        activity.getWindow().getDecorView().postOnAnimation(() -> Looper.myQueue().addIdleHandler(() -> {
+            Activity visible = resumedCatalog.get();
+            if (catalogWindow != window || window.requested || currentService != null || visible == null
+                    || visible.getTaskId() != window.task || visible.isFinishing() || visible.isDestroyed()) return false;
+            if (SystemClock.elapsedRealtime() >= window.deadline || PlayerSetting.getPlayer() != PlayerSetting.EXO) {
+                closeCatalogWindow(window, "expired");
+                return false;
+            }
+            window.requested = true;
+            try {
+                visible.startService(new Intent(visible, PlaybackService.class).setAction(PRIME_CATALOG).putExtra("ticket", window.rid));
+            } catch (IllegalStateException unavailable) {
+                closeCatalogWindow(window, "unavailable");
+            }
+            return false;
+        }));
+    }
+
+    private static void closeCatalogWindow(CatalogWindow window, String reason) {
+        if (window == null || window != catalogWindow) return;
+        catalogWindow = null;
+        App.removeCallbacks(window.expire);
+        PlaybackTrace.perf(window.rid, "warm-" + reason);
+        // Leave a pending real start/bind able to claim the still-live instance until Android destroys it.
+        if (catalogIdle && currentService != null) currentService.stopSelf();
+    }
+
+    private void claimCatalogPlayer() {
+        if (!catalogIdle) return;
+        catalogIdle = false;
+        CatalogWindow window = catalogWindow;
+        closeCatalogWindow(window, window != null && window.launching ? "hit" : "claimed");
+        Server.get().setService(this);
     }
 
     public void replaceBinding(Runnable callback) {
@@ -107,6 +204,8 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         long start = System.currentTimeMillis();
         super.onCreate();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-flow", "service onCreate start");
+        currentService = this;
+        catalogIdle = catalogWindow != null && catalogWindow.requested;
         running = true;
         player = new PlayerManager(this);
         desktopLyrics = new DesktopLyricsWindow(this);
@@ -118,7 +217,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-flow", "service session ready cost=%dms", System.currentTimeMillis() - start);
         session.setSessionActivity(buildDefaultIntent());
         EventBus.getDefault().register(this);
-        Server.get().setService(this);
+        if (!catalogIdle) Server.get().setService(this);
         setupNotification();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-flow", "service onCreate end cost=%dms", System.currentTimeMillis() - start);
     }
@@ -147,6 +246,18 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "service startCommand action=%s flags=%d startId=%d %s", intent == null ? null : intent.getAction(), flags, startId, serviceState());
+        if (intent != null && PRIME_CATALOG.equals(intent.getAction())) {
+            CatalogWindow window = catalogWindow;
+            if (window != null && window.rid.equals(intent.getStringExtra("ticket"))) {
+                if (catalogIdle) PlaybackTrace.perf(window.rid, "warm-ready");
+            } else if (catalogIdle || (!claimedByClient && !hasPlayerCallback() && !hasExternalClient())) {
+                // The catalog left after startService was queued. A later real client always wins.
+                stopSelfResult(startId);
+            }
+            return START_NOT_STICKY;
+        }
+        claimedByClient = true;
+        claimCatalogPlayer();
         if (intent != null) handleAction(intent.getAction());
         return super.onStartCommand(intent, flags, startId);
     }
@@ -174,6 +285,10 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     @Override
     public IBinder onBind(Intent intent) {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "service bind action=%s local=%s external=%s %s", intent == null ? null : intent.getAction(), isLocalBind(intent), isExternalBind(intent), serviceState());
+        if (isLocalBind(intent) || isExternalBind(intent)) {
+            claimedByClient = true;
+            claimCatalogPlayer();
+        }
         if (isLocalBind(intent)) return binder;
         if (isExternalBind(intent)) externalBound = true;
         return super.onBind(intent);
@@ -190,6 +305,7 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
+        closeCatalogWindow(catalogWindow, "task-removed");
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "service taskRemoved root=%s %s", rootIntent, serviceState());
         tryShutdown();
     }
@@ -215,7 +331,22 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         Server.get().setService(null);
         EventBus.getDefault().unregister(this);
         super.onDestroy();
+        currentService = null;
+        catalogIdle = false;
+        primeWhenCatalogIdle();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "service destroy after running=%s", running);
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) closeCatalogWindow(catalogWindow, "memory");
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        closeCatalogWindow(catalogWindow, "memory");
     }
 
     private void stopAndClear() {
@@ -273,6 +404,10 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onConfigEvent(ConfigEvent event) {
+        if (catalogIdle) {
+            closeCatalogWindow(catalogWindow, "config");
+            return;
+        }
         if (event.isPlayerPerformance()) {
             if (isPlayerAvailable()) player.applyPerformanceSettings();
         } else if (session == null) {
@@ -295,6 +430,10 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     @NonNull
     @Override
     public MediaSession.ConnectionResult onConnect(@NonNull MediaSession session, @NonNull MediaSession.ControllerInfo controller) {
+        if (!getPackageName().equals(controller.getPackageName())) {
+            claimedByClient = true;
+            claimCatalogPlayer();
+        }
         SessionCommands commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(COMMAND_REPEAT).build();
         return new MediaLibrarySession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build();
     }
@@ -551,6 +690,11 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     @Override
+    public void onVerifiedOutput(String rid, boolean video) {
+        playerCallbacks.forEach(callback -> callback.onVerifiedOutput(rid, video));
+    }
+
+    @Override
     public void onExoFirstFrame() {
         playerCallbacks.forEach(PlayerCallback::onExoFirstFrame);
     }
@@ -660,6 +804,9 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         }
 
         default void onPlayerOutputReady() {
+        }
+
+        default void onVerifiedOutput(String rid, boolean video) {
         }
 
         default void onExoFirstFrame() {

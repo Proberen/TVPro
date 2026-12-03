@@ -58,11 +58,58 @@
         <item name="android:textSize">14sp</item>
     </style>
 
+    <style name="TVProPlayerAction" parent="Control">
+        <item name="android:background">@drawable/selector_tvpro_hud_action</item>
+        <item name="android:textColor">@color/selector_tvpro_hud_text</item>
+        <item name="android:gravity">center</item>
+        <item name="android:minHeight">38dp</item>
+        <item name="android:paddingLeft">14dp</item>
+        <item name="android:paddingRight">14dp</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:stateListAnimator">@animator/player_action_press</item>
+    </style>
+
+    <attr name="tvproSeekStyle" format="reference" />
+
+    <style name="TVProVodTimeline">
+        <item name="tvproSeekStyle">@style/TVProVodTimeBar</item>
+    </style>
+
+    <style name="TVProVodTimeBar">
+        <item name="bar_height">3dp</item>
+        <item name="touch_target_height">32dp</item>
+        <item name="scrubber_enabled_size">5dp</item>
+        <item name="scrubber_dragged_size">14dp</item>
+        <item name="scrubber_disabled_size">0dp</item>
+        <item name="buffered_color">@color/tvpro_timeline_buffered</item>
+        <item name="unplayed_color">@color/tvpro_timeline_remaining</item>
+    </style>
+
+    <style name="TVProPlayerSheetTheme">
+        <item name="colorPrimary">@color/guanying_focus</item>
+        <item name="colorOnPrimary">@color/guanying_background</item>
+        <item name="colorSecondaryContainer">@color/guanying_surface_raised</item>
+        <item name="colorOnSecondaryContainer">@color/guanying_text</item>
+        <item name="colorOnSurface">@color/guanying_text</item>
+        <item name="colorOnSurfaceVariant">@color/guanying_muted</item>
+        <item name="colorOutline">@color/guanying_muted</item>
+    </style>
+
+    <style name="TVProPlayerSheetAction" parent="Widget.Material3.Button.TonalButton">
+        <item name="cornerRadius">10dp</item>
+        <item name="backgroundTint">@color/selector_dialog_glass_button_tint</item>
+        <item name="rippleColor">@color/guanying_control_active</item>
+        <item name="android:textColor">@color/selector_control_sheet_text</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="strokeColor">@color/tvpro_player_border</item>
+    </style>
+
     <style name="ControlSheetTitle">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">13dp</item>
-        <item name="android:layout_marginBottom">7dp</item>
+        <item name="android:layout_marginTop">16dp</item>
+        <item name="android:layout_marginBottom">8dp</item>
         <item name="android:textColor">@color/guanying_muted</item>
         <item name="android:textSize">13sp</item>
         <item name="android:textStyle">bold</item>
@@ -70,10 +117,13 @@
 
     <style name="ControlSheetButton">
         <item name="android:layout_width">0dp</item>
-        <item name="android:layout_height">34dp</item>
+        <item name="android:layout_height">38dp</item>
         <item name="android:layout_weight">1</item>
         <item name="android:layout_marginEnd">7dp</item>
         <item name="android:background">@drawable/selector_control_sheet_button</item>
+        <item name="android:paddingLeft">2dp</item>
+        <item name="android:paddingRight">2dp</item>
+        <item name="android:focusable">true</item>
         <item name="android:gravity">center</item>
         <item name="android:singleLine">true</item>
         <item name="android:ellipsize">end</item>

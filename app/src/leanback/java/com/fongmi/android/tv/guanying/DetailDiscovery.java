@@ -43,10 +43,13 @@ final class DetailDiscovery {
     private final ScheduledThreadPoolExecutor timers = new ScheduledThreadPoolExecutor(1);
     private record Cached(long at, List<Row> rows) {}
     private final LruCache<String, Cached> cache = new LruCache<>(3);
-    private Query active;
+    private Query active, drawer;
+    private Runnable onDrawerChanged;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean notifyPending;
+    private volatile boolean inNativeScreen;
     private long latestOrder;
     private boolean closed;
-    private boolean inNativeScreen;
 
     private static ThreadPoolExecutor pool(int limit, int queue) {
         ThreadPoolExecutor pool = new ThreadPoolExecutor(limit, limit, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(queue));
@@ -85,6 +88,18 @@ final class DetailDiscovery {
                     .put("name", name).put("status", status).put("action", action).put("episodes", new JSONArray());
         }
 
+        Row(Row source) throws JSONException {
+            target = source.target;
+            vodId = source.vodId;
+            flag = source.flag;
+            action = source.action;
+            json = new JSONObject(source.json.toString());
+            episodes.putAll(source.episodes);
+            folders.addAll(source.folders);
+            evidence = source.evidence;
+            direct = source.direct;
+        }
+
         String id() { return json.optString("id"); }
     }
 
@@ -101,8 +116,10 @@ final class DetailDiscovery {
         boolean stopped, freshReady;
         Row played;
         int playedCid;
-        Query(long order, JSONObject card, Set<String> enabled) {
-            this.id = Long.toString(order);
+        Query(long order, JSONObject card, Set<String> enabled) { this(Long.toString(order), card, enabled); }
+
+        Query(String id, JSONObject card, Set<String> enabled) {
+            this.id = id;
             this.card = card;
             this.work = WorkMatcher.work(card.optString("title"), card.optString("group"), card.optString("meta"));
             cacheKey = token(card.optString("source"), card.optString("site"), card.optString("id"), work.key(), new JSONArray(enabled).toString());
@@ -147,7 +164,7 @@ final class DetailDiscovery {
         Query q = active = new Query(order, card, enabled);
         Cached cached = cache.get(q.cacheKey);
         if (cached != null && SystemClock.elapsedRealtime() - cached.at < 600_000)
-            for (Row row : cached.rows) upsert(q, row);
+            for (Row row : cached.rows) upsert(q, new Row(row));
         for (String providerId : enabled) {
             GuanyingCatalog.Provider p = catalog.provider(providerId);
             Target sourceTarget = new Target(p, null, null, null);
@@ -155,12 +172,12 @@ final class DetailDiscovery {
                 submit(q, sourceTarget, "bundled", manifests, job -> plan(job, catalog.manifests.bundled(), null));
             submit(q, sourceTarget, "manifest", manifests, job -> source(job, p));
         }
-        return new JSONObject().put("searchId", q.id).put("total", q.total);
+        return poll(q.id, 0).put("searchId", q.id);
     }
 
     private void source(Job job, GuanyingCatalog.Provider p) throws Exception {
         GuanyingCatalog.Session owner = GuanyingCatalog.currentResident();
-        if (owner == null && p.id().equals(catalog.active())) owner = catalog.directorySession();
+        if (owner == null && !inNativeScreen && p.id().equals(catalog.active())) owner = catalog.directorySession();
         if (owner != null && owner.provider.equals(p)) {
             plan(job, new SourceManifest.Source(owner.sites, owner.reader, false), owner);
             if (!owner.lite) return;
@@ -321,7 +338,7 @@ final class DetailDiscovery {
     }
 
     private synchronized boolean alive(Job job) {
-        return active == job.query && !job.finished && !job.query.stopped;
+        return (active == job.query || drawer == job.query) && !job.finished && !job.query.stopped;
     }
 
     private synchronized void schedule(Job parent, Target t, String phase, ThreadPoolExecutor executor, Operation work) {
@@ -386,6 +403,7 @@ final class DetailDiscovery {
             }
         }
         job.query.completed++;
+        changed();
         job.finished = true;
         if (job.timeout != null) job.timeout.cancel(false);
         if (job.deadline != null) job.deadline.cancel(false);
@@ -417,6 +435,101 @@ final class DetailDiscovery {
     private void upsert(Query q, Row row) {
         row.version = ++q.serial;
         q.rows.put(row.id(), row);
+        changed();
+    }
+
+    private void changed() {
+        if (notifyPending || closed) return;
+        notifyPending = true;
+        main.postDelayed(() -> {
+            String id;
+            Runnable listener;
+            synchronized (this) {
+                notifyPending = false;
+                if (closed) return;
+                id = !inNativeScreen && active != null ? active.id : null;
+                listener = onDrawerChanged;
+            }
+            if (id != null) catalog.linesChanged(id);
+            if (listener != null) listener.run();
+        }, 24);
+    }
+
+    record Candidate(String rowId, String source, int cid, String site, String id, String flag, String label,
+                     String episodeKey, Episode episode, String nextName, DirectPlayback direct) {}
+
+    synchronized void openDrawer(String ticket, JSONObject card, Runnable listener) throws Exception {
+        if (closed) throw new IOException("片单已关闭");
+        if (drawer != null) cancel(drawer);
+        Set<String> enabled = catalog.enabled();
+        Query q = drawer = new Query(ticket, card, enabled);
+        onDrawerChanged = listener;
+        Cached cached = cache.get(q.cacheKey);
+        if (cached != null && SystemClock.elapsedRealtime() - cached.at < 60_000)
+            for (Row row : cached.rows) q.rows.put(row.id(), new Row(row));
+        for (String id : enabled) {
+            GuanyingCatalog.Provider p = catalog.provider(id);
+            Target t = new Target(p, null, null, null);
+            if ("qist".equals(id))
+                submit(q, t, "bundled", manifests, job -> plan(job, catalog.manifests.bundled(), null));
+            submit(q, t, "manifest", manifests, job -> plan(job, catalog.manifests.read(id, GuanyingCatalog.downloadUrl(p)), null));
+        }
+    }
+
+    private Map<String, Row> drawerRows(Query query) {
+        Map<String, Row> rows = new LinkedHashMap<>();
+        if (active != null && active.cacheKey.equals(query.cacheKey)) rows.putAll(active.rows);
+        // Independently resolved HTTP rows take precedence over resident-only listings for the same URI.
+        for (Row row : query.rows.values()) {
+            Row existing = rows.get(row.id());
+            if (existing == null || !"inspect".equals(existing.json.optString("action"))) rows.put(row.id(), row);
+        }
+        return rows;
+    }
+
+    synchronized List<Candidate> candidates(String ticket, String episodeKey, int cid, String site, String id, String flag) throws JSONException {
+        if (drawer == null || !drawer.id.equals(ticket) || closed) return List.of();
+        Set<String> enabled = catalog.enabled();
+        Map<String, Row> rows = drawerRows(drawer);
+        List<Candidate> result = new ArrayList<>();
+        for (Row row : rows.values()) {
+            if (!selectable(row, enabled) || conflicting(row, rows)) continue;
+            String source = row.target.source.id();
+            Episode ep = row.episodes.get(episodeKey);
+            int owner = catalog.cid(source);
+            if (ep == null || owner < 0 || owner == cid && row.target.siteKey().equals(site) && row.vodId.equals(id) && row.flag.equals(flag)) continue;
+            result.add(new Candidate(row.id(), source, owner, row.target.siteKey(), row.vodId, row.flag,
+                    row.target.source.name() + " · " + row.target.site.getName() + " · " + row.json.optString("name"),
+                    episodeKey, ep, GuanyingLibrary.nextName(episodeKey, row.episodes), row.direct));
+        }
+        return result;
+    }
+
+    private static boolean selectable(Row row, Set<String> enabled) {
+        return row != null && row.direct != null && "ready".equals(row.json.optString("status"))
+                && "play".equals(row.json.optString("action")) && enabled.contains(row.target.source.id());
+    }
+
+    private static boolean conflicting(Row row, Map<String, Row> rows) {
+        return row.evidence != null && rows.values().stream().anyMatch(other -> other.evidence != null
+                && WorkMatcher.match(row.evidence, other.evidence) == WorkMatcher.Match.DIFFERENT);
+    }
+
+    synchronized boolean available(String ticket, Candidate candidate) {
+        if (drawer == null || closed || !drawer.id.equals(ticket)) return false;
+        Map<String, Row> rows = drawerRows(drawer);
+        Row row = rows.get(candidate.rowId());
+        try {
+            if (!selectable(row, catalog.enabled()) || conflicting(row, rows)) return false;
+            Episode ep = row.episodes.get(candidate.episodeKey());
+            return row.direct == candidate.direct() && ep != null && ep.getUrl().equals(candidate.episode().getUrl());
+        } catch (JSONException invalid) { return false; }
+    }
+
+    synchronized void closeDrawer(String ticket) {
+        if (drawer == null || !drawer.id.equals(ticket)) return;
+        onDrawerChanged = null;
+        cancel(drawer);
     }
 
     synchronized JSONObject poll(String id, int after) throws JSONException {
@@ -439,7 +552,7 @@ final class DetailDiscovery {
         int cursor = Math.max(0, after);
         for (Row row : pending) { cursor = row.version; out.put(new JSONObject(row.json.toString())); }
         return new JSONObject().put("cursor", cursor).put("total", q.total).put("completed", q.completed)
-                .put("failed", q.failed).put("done", (q.stopped || (q.completed >= q.total && q.suspended.isEmpty())) && cursor >= q.serial).put("lines", out);
+                .put("moreRows", cursor < q.serial).put("failed", q.failed).put("done", (q.stopped || (q.completed >= q.total && q.suspended.isEmpty())) && cursor >= q.serial).put("lines", out);
     }
 
     private synchronized Query require(String id) throws IOException {
@@ -459,6 +572,7 @@ final class DetailDiscovery {
         Row row = row(q, args.getString("lineId"));
         Target t = row.target;
         String action = row.json.optString("action");
+        if (!"play".equals(action)) catalog.requireCatalogLock();
         if ("activate".equals(action)) {
             suspendOtherProviders(q, t.source.id());
             if (t.site != null && !row.vodId.isEmpty()) {
@@ -520,12 +634,14 @@ final class DetailDiscovery {
         String source = t.source.id();
         int cid = catalog.dataCid(source);
         JSONObject result;
+        if (!"ready".equals(row.json.optString("status")) || !catalog.enabled().contains(source))
+            throw new IOException("线路已更新，请重新选择");
         if (row.direct != null) {
             require(q.id);
-            result = library.playDirect(q.card, source, cid, row.vodId, t.siteKey(), row.flag, key, episode, row.direct.save());
+            result = library.playDirect(q.card, source, cid, row.vodId, t.siteKey(), row.flag, key, episode, row.direct);
         } else {
-            suspendOtherProviders(q, source);
             GuanyingCatalog.Session owner = catalog.openSiteForPlay(source, t.siteKey());
+            suspendOtherProviders(q, source);
             require(q.id);
             result = library.playBound(q.card, owner, row.vodId, t.siteKey(), row.flag, key, episode, GuanyingLibrary.nextName(key, row.episodes));
         }
@@ -624,6 +740,9 @@ final class DetailDiscovery {
     synchronized void invalidate() {
         if (active != null) cancel(active);
         active = null;
+        if (drawer != null) cancel(drawer);
+        drawer = null;
+        onDrawerChanged = null;
     }
 
     private void cancel(Query q) {

@@ -1,56 +1,61 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
+    android:theme="@style/TVProPlayerSheetTheme"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:background="@drawable/shape_dialog_glass_toolbar"
+    android:background="@drawable/shape_player_child_sheet_panel"
     android:orientation="horizontal"
     android:padding="16dp">
 
     <androidx.appcompat.widget.AppCompatImageView
         android:id="@+id/large"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:background="@drawable/selector_subtitle"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/selector_control_sheet_button"
         android:focusable="true"
         android:focusableInTouchMode="true"
         android:padding="8dp"
         android:src="@drawable/ic_subtitle_large" />
 
     <androidx.appcompat.widget.AppCompatImageView
+        android:layout_marginStart="6dp"
         android:id="@+id/small"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:background="@drawable/selector_subtitle"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/selector_control_sheet_button"
         android:focusable="true"
         android:focusableInTouchMode="true"
         android:padding="8dp"
         android:src="@drawable/ic_subtitle_small" />
 
     <androidx.appcompat.widget.AppCompatImageView
+        android:layout_marginStart="6dp"
         android:id="@+id/up"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:background="@drawable/selector_subtitle"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/selector_control_sheet_button"
         android:focusable="true"
         android:focusableInTouchMode="true"
         android:padding="8dp"
         android:src="@drawable/ic_subtitle_up" />
 
     <androidx.appcompat.widget.AppCompatImageView
+        android:layout_marginStart="6dp"
         android:id="@+id/down"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:background="@drawable/selector_subtitle"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/selector_control_sheet_button"
         android:focusable="true"
         android:focusableInTouchMode="true"
         android:padding="8dp"
         android:src="@drawable/ic_subtitle_down" />
 
     <androidx.appcompat.widget.AppCompatImageView
+        android:layout_marginStart="6dp"
         android:id="@+id/reset"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:background="@drawable/selector_subtitle"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/selector_control_sheet_button"
         android:focusable="true"
         android:focusableInTouchMode="true"
         android:padding="8dp"

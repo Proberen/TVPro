@@ -8,6 +8,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -29,6 +30,7 @@ import androidx.fragment.app.FragmentActivity;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.codec.CodecCapabilityInspector;
+import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
@@ -38,7 +40,15 @@ import com.google.android.material.textview.MaterialTextView;
 public final class CodecCapabilityDialog {
 
     private static final int MODE_CURRENT = -1;
+    private static final int TV_INK = 0xFF17181C;
+    private static final int TV_SURFACE = 0xFF202125;
+    private static final int TV_SELECTED = 0xFF383A40;
+    private static final int TV_BORDER = 0xFF4E5057;
+    private static final int TV_FOCUS = 0xFFF6F2E9;
+    private static final int TV_TEXT = 0xFFF4F1EA;
+    private static final int TV_MUTED = 0xFFC2C0BD;
 
+    private final boolean tvPlayer;
     private final FragmentActivity activity;
     private final PlayerManager player;
     private LinearLayout list;
@@ -53,6 +63,7 @@ public final class CodecCapabilityDialog {
     private int mode = MODE_CURRENT;
 
     private CodecCapabilityDialog(FragmentActivity activity, PlayerManager player) {
+        this.tvPlayer = Util.isLeanback() && activity instanceof VideoActivity;
         this.activity = activity;
         this.player = player;
     }
@@ -74,7 +85,7 @@ public final class CodecCapabilityDialog {
 
         MaterialTextView note = new MaterialTextView(activity);
         note.setText("芯片 " + chipText());
-        note.setTextColor(Color.parseColor("#5F6368"));
+        note.setTextColor(tvPlayer ? TV_MUTED : Color.parseColor("#5F6368"));
         note.setTextSize(12);
         note.setLineSpacing(0, 1.12f);
         LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -86,10 +97,15 @@ public final class CodecCapabilityDialog {
         search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         search.setHint(R.string.codec_capability_search);
         search.setTextSize(14);
-        search.setTextColor(Color.parseColor("#202124"));
-        search.setHintTextColor(Color.parseColor("#7A7F85"));
+        search.setTextColor(tvPlayer ? TV_TEXT : Color.parseColor("#202124"));
+        search.setHintTextColor(tvPlayer ? TV_MUTED : Color.parseColor("#7A7F85"));
         search.setPadding(ResUtil.dp2px(12), 0, ResUtil.dp2px(12), 0);
-        search.setBackground(searchBackground());
+        if (tvPlayer) {
+            StateListDrawable background = new StateListDrawable();
+            background.addState(new int[]{android.R.attr.state_focused}, panel(TV_SURFACE, TV_FOCUS, 2));
+            background.addState(new int[]{}, panel(TV_SURFACE, TV_BORDER, 1));
+            search.setBackground(background);
+        } else search.setBackground(panel(0xFFF8F9FA, 0xFFDADCE0, 1));
         search.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -123,7 +139,7 @@ public final class CodecCapabilityDialog {
         tabs.addView(audio);
 
         FrameLayout report = new FrameLayout(activity);
-        report.setBackground(reportBackground());
+        report.setBackground(tvPlayer ? panel(TV_INK, TV_BORDER, 1) : panel(0xFFF8F9FA, 0xFFE0E3E7, 1));
         report.setPadding(ResUtil.dp2px(2), ResUtil.dp2px(2), ResUtil.dp2px(2), ResUtil.dp2px(2));
         LinearLayout.LayoutParams reportParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, getReportHeight());
         reportParams.topMargin = ResUtil.dp2px(10);
@@ -157,7 +173,7 @@ public final class CodecCapabilityDialog {
         button.setInsetTop(0);
         button.setInsetBottom(0);
         button.setPadding(ResUtil.dp2px(4), 0, ResUtil.dp2px(4), 0);
-        button.setCornerRadius(ResUtil.dp2px(6));
+        button.setCornerRadius(ResUtil.dp2px(tvPlayer ? 10 : 6));
         button.setFocusable(true);
         button.setFocusableInTouchMode(Util.isLeanback());
         button.setOnFocusChangeListener((view, hasFocus) -> styleTab(button, button.isSelected()));
@@ -194,19 +210,11 @@ public final class CodecCapabilityDialog {
         return Math.min(ResUtil.dp2px(330), Math.round(screen * (ResUtil.isLand(activity) ? 0.44f : 0.36f)));
     }
 
-    private GradientDrawable searchBackground() {
+    private GradientDrawable panel(int fill, int stroke, int width) {
         GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(Color.parseColor("#F8F9FA"));
-        drawable.setCornerRadius(ResUtil.dp2px(6));
-        drawable.setStroke(ResUtil.dp2px(1), Color.parseColor("#DADCE0"));
-        return drawable;
-    }
-
-    private GradientDrawable reportBackground() {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(Color.parseColor("#F8F9FA"));
-        drawable.setCornerRadius(ResUtil.dp2px(6));
-        drawable.setStroke(ResUtil.dp2px(1), Color.parseColor("#E0E3E7"));
+        drawable.setColor(fill);
+        drawable.setCornerRadius(ResUtil.dp2px(tvPlayer ? 10 : 6));
+        drawable.setStroke(ResUtil.dp2px(width), stroke);
         return drawable;
     }
 
@@ -268,7 +276,7 @@ public final class CodecCapabilityDialog {
     private void addHeader(String text) {
         MaterialTextView header = new MaterialTextView(activity);
         header.setText(text);
-        header.setTextColor(Color.parseColor("#5F6368"));
+        header.setTextColor(tvPlayer ? TV_MUTED : Color.parseColor("#5F6368"));
         header.setTextSize(13);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setSingleLine(true);
@@ -292,7 +300,7 @@ public final class CodecCapabilityDialog {
         item.setInsetTop(0);
         item.setInsetBottom(0);
         item.setPadding(ResUtil.dp2px(12), ResUtil.dp2px(8), ResUtil.dp2px(12), ResUtil.dp2px(8));
-        item.setCornerRadius(ResUtil.dp2px(6));
+        item.setCornerRadius(ResUtil.dp2px(tvPlayer ? 10 : 6));
         item.setFocusable(true);
         item.setFocusableInTouchMode(Util.isLeanback());
         item.setOnFocusChangeListener((view, hasFocus) -> styleItem(item, selected, matched, risk, hasFocus));
@@ -323,9 +331,18 @@ public final class CodecCapabilityDialog {
     }
 
     private void styleItem(MaterialButton item, boolean selected, boolean related, boolean risk, boolean focused) {
-        int textColor = risk ? Color.parseColor("#A50E0E") : selected ? Color.parseColor("#174EA6") : related ? Color.parseColor("#137333") : Color.parseColor("#202124");
-        int bgColor = risk ? Color.parseColor("#FCE8E6") : selected ? Color.parseColor("#D2E3FC") : related ? Color.parseColor("#E6F4EA") : focused ? Color.parseColor("#F8F9FA") : Color.WHITE;
-        int strokeColor = focused ? Color.parseColor("#202124") : risk ? Color.parseColor("#D93025") : selected ? Color.parseColor("#1A73E8") : related ? Color.parseColor("#34A853") : Color.parseColor("#DADCE0");
+        int textColor;
+        int bgColor;
+        int strokeColor;
+        if (tvPlayer) {
+            textColor = focused ? TV_INK : risk ? 0xFFF2A5A1 : related ? 0xFFA1D8C3 : TV_TEXT;
+            bgColor = focused ? TV_FOCUS : selected ? TV_SELECTED : TV_SURFACE;
+            strokeColor = focused ? TV_FOCUS : TV_BORDER;
+        } else {
+            textColor = risk ? Color.parseColor("#A50E0E") : selected ? Color.parseColor("#174EA6") : related ? Color.parseColor("#137333") : Color.parseColor("#202124");
+            bgColor = risk ? Color.parseColor("#FCE8E6") : selected ? Color.parseColor("#D2E3FC") : related ? Color.parseColor("#E6F4EA") : focused ? Color.parseColor("#F8F9FA") : Color.WHITE;
+            strokeColor = focused ? Color.parseColor("#202124") : risk ? Color.parseColor("#D93025") : selected ? Color.parseColor("#1A73E8") : related ? Color.parseColor("#34A853") : Color.parseColor("#DADCE0");
+        }
         item.setTextColor(ColorStateList.valueOf(textColor));
         item.setBackgroundTintList(ColorStateList.valueOf(bgColor));
         item.setStrokeColor(ColorStateList.valueOf(strokeColor));
@@ -357,6 +374,13 @@ public final class CodecCapabilityDialog {
 
     private void styleTab(@NonNull MaterialButton button, boolean selected) {
         boolean focused = button.isFocused();
+        if (tvPlayer) {
+            button.setTextColor(focused ? TV_INK : TV_TEXT);
+            button.setBackgroundTintList(ColorStateList.valueOf(focused ? TV_FOCUS : selected ? TV_SELECTED : TV_SURFACE));
+            button.setStrokeColor(ColorStateList.valueOf(focused ? TV_FOCUS : TV_BORDER));
+            button.setStrokeWidth(ResUtil.dp2px(1));
+            return;
+        }
         button.setTextColor(ContextCompat.getColorStateList(activity, selected || focused ? R.color.dialog_primary_button_text : R.color.dialog_outlined_button_text));
         button.setBackgroundTintList(ContextCompat.getColorStateList(activity, selected || focused ? R.color.dialog_primary_button_bg : R.color.dialog_outlined_button_bg));
         button.setStrokeColor(ContextCompat.getColorStateList(activity, R.color.dialog_outlined_button_stroke));

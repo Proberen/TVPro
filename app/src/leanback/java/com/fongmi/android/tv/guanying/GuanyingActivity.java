@@ -53,6 +53,7 @@ import com.fongmi.android.tv.event.ServerEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.impl.SiteListener;
 import com.fongmi.android.tv.service.DLNARendererService;
+import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.ui.activity.FileActivity;
 import com.fongmi.android.tv.ui.activity.KeepActivity;
 import com.fongmi.android.tv.ui.activity.LiveActivity;
@@ -81,7 +82,11 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
+import com.fongmi.android.tv.player.PlaybackTrace;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -109,9 +114,37 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     private final ExecutorService remoteSuggestions = new ThreadPoolExecutor(0, 2, 15, TimeUnit.SECONDS, new SynchronousQueue<>());
     private final ReentrantReadWriteLock sourceLock = new ReentrantReadWriteLock(true);
     private final AtomicReference<String> wantedPresentation = new AtomicReference<>();
-    private record Presentation(String id, JSONObject item) {}
-    // Only the worker holding the source write lock prepares a native handoff.
-    private volatile Presentation presentation;
+    record Presentation(String id, JSONObject item, String seekKey, long seekPosition) {}
+    private final ThreadLocal<Presentation> presentation = new ThreadLocal<>();
+    private final ThreadLocal<Boolean> fastPlayback = new ThreadLocal<>();
+    private final ExecutorService playback = Executors.newSingleThreadExecutor();
+    // A non-cooperative external plugin may keep this one worker busy. It never owns the fast lane.
+    private final ExecutorService slowPlayback = new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS, new SynchronousQueue<>());
+    private final ReentrantReadWriteLock settingsLock = new ReentrantReadWriteLock();
+    private Future<?> playingTask;
+    private String playingId;
+    private volatile String launchedId;
+    private String resumeCancelledPlay;
+
+    static final class NeedsCatalogLock extends Exception {}
+    Presentation requestPresentation() { return presentation.get(); }
+    boolean fastPlayback() { return Boolean.TRUE.equals(fastPlayback.get()); }
+    void requireCatalogLock() throws NeedsCatalogLock { if (fastPlayback()) throw new NeedsCatalogLock(); }
+
+    private synchronized void cancelPlayback(String id) {
+        if (playingTask == null || id != null && !id.equals(playingId)) return;
+        if (!playingId.equals(launchedId)) playingTask.cancel(true);
+        playingTask = null;
+    }
+
+    private synchronized void queuePlayback(String id, String op, JSONObject args) {
+        cancelPlayback(null);
+        playingId = id;
+        launchedId = null;
+        playingTask = playback.submit(() -> dispatch(id, op, args));
+    }
+
+    private String physicalSource; // Scoped to synchronous main-thread player launch.
     private String pendingPlayerReturn;
     private final ActivityResultLauncher<Intent> player = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
         Intent data = result.getData();
@@ -138,7 +171,10 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
 
     boolean foreground() { return visible && !isFinishing() && !isDestroyed(); }
 
-    boolean canChangeRuntime() { return foreground() && !openingNativePlayback; }
+    boolean canChangeRuntime() {
+        Presentation request = presentation.get();
+        return foreground() && !openingNativePlayback && (request == null || request.id().equals(wantedPresentation.get()));
+    }
 
     void refreshCatalog(Callable<Void> read) throws Exception {
         Lock lock = sourceLock.readLock();
@@ -151,7 +187,9 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     }
 
     void openPlaybackScreen(Runnable launch) {
-        requirePresentation(presentation);
+        Presentation pending = presentation.get();
+        requirePresentation(pending);
+        if (pending != null) launchedId = pending.id();
         openingNativePlayback = true;
         try { launch.run(); }
         catch (RuntimeException error) { openingNativePlayback = false; throw error; }
@@ -163,20 +201,24 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     }
 
     public void startCatalogPlayer(Intent intent, int cid) {
-        Presentation current = presentation;
+        Presentation current = presentation.get();
         if (current == null || current.item() == null) { startActivity(intent); return; }
         requirePresentation(current);
         intent.putExtra(RETURN_ITEM, current.item().toString());
-        try {
-            for (String source : catalog.enabled()) {
-                if (catalog.cid(source) == cid) { intent.putExtra(RETURN_SOURCE, source); break; }
-            }
-        } catch (JSONException ignored) {}
+        intent.putExtra(RETURN_SOURCE, physicalSource);
+        GuanyingSwitchLines.bind(this, intent, cid, physicalSource, current.item());
+
+        PlaybackService.catalogLaunchingPlayer(this);
         player.launch(intent);
     }
 
     public static Intent sourceChangeResult(Intent playback, String site, String id, String flag,
                                             String episode, String urlHash, boolean single) {
+        return sourceChangeResult(playback, site, id, flag, episode, urlHash, single, -1);
+    }
+
+    public static Intent sourceChangeResult(Intent playback, String site, String id, String flag,
+                                            String episode, String urlHash, boolean single, long positionMs) {
         String origin = playback.getStringExtra(RETURN_ITEM);
         if (origin == null) return null;
         try {
@@ -185,9 +227,20 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
             String key = episode.isEmpty() ? "" : EpisodeAligner.key(episode, work.season(), single && work.kind().equals("movie"));
             JSONObject result = new JSONObject().put("item", item).put("source", playback.getStringExtra(RETURN_SOURCE))
                     .put("site", site).put("vodId", id).put("flag", flag).put("episodeName", episode)
-                    .put("episodeKey", key).put("episodeHash", urlHash);
+                    .put("episodeKey", key).put("episodeHash", urlHash).put("positionMs", positionMs);
             return new Intent().putExtra(CHANGE_LINE, result.toString());
         } catch (JSONException ignored) { return null; }
+    }
+
+    public static Intent sourceChangeResult(Intent playback, String site, String id, String flag,
+                                            String episode, String hash, List<Episode> episodes, long positionMs) {
+        Intent result = sourceChangeResult(playback, site, id, flag, episode, hash, episodes.size() == 1, positionMs);
+        if (result == null || episodes.isEmpty()) return result;
+        try {
+            JSONObject change = new JSONObject(result.getStringExtra(CHANGE_LINE));
+            String key = GuanyingSwitchLines.exactEpisode(change.getJSONObject("item"), episode, hash, episodes);
+            return result.putExtra(CHANGE_LINE, change.put("episodeKey", key).put("exactEpisode", true).toString());
+        } catch (JSONException invalid) { return null; }
     }
 
     private void deliverPlayerReturn() {
@@ -220,6 +273,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         getWindow().setBackgroundDrawable(new ColorDrawable(theme.background()));
         catalog = new GuanyingCatalog(this);
         library = new GuanyingLibrary(this, catalog);
+        GuanyingSwitchLines.attach(this, catalog, library);
         library.setOnShelfChanged(() -> refreshIfVisible(false));
         pendingIntent = state == null ? getIntent() : null;
         pendingSearch = state == null ? null : state.getString("externalSearch");
@@ -287,6 +341,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         @JavascriptInterface
         public void cancelPresentation(String id) {
             wantedPresentation.updateAndGet(current -> id.equals(current) ? null : current);
+            cancelPlayback(id);
         }
 
         @JavascriptInterface
@@ -307,7 +362,15 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
                     requestRelease(GuanyingActivity.this, web, id, op, args, () -> canChangeRuntime() && hasWindowFocus());
                     return;
                 }
-                if (presents(op, args)) wantedPresentation.set(id);
+                if (presents(op, args)) {
+                    wantedPresentation.set(id);
+                    if (plays(op, args)) {
+                        PlaybackTrace.perf(id, "play-feedback");
+                        queuePlayback(id, op, args);
+                        return;
+                    }
+                    cancelPlayback(null);
+                }
                 Runnable task = () -> dispatch(id, op, args);
                 if (opensRelease(op, args)) {
                     runOnUiThread(task);
@@ -328,9 +391,12 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         }
     }
 
+    private static boolean plays(String op, JSONObject args) {
+        return op.equals("play") || op.equals("resumeHero") || op.equals("detailPlay") && args.has("episodeKey");
+    }
+
     private static boolean presents(String op, JSONObject args) {
-        return op.equals("play") || op.equals("resumeHero") || op.equals("detailPlay") && args.has("episodeKey")
-                || op.equals("openFeature") || op.equals("wexSetup");
+        return plays(op, args) || op.equals("openFeature") || op.equals("wexSetup");
     }
 
     private static boolean opensRelease(String op, JSONObject args) {
@@ -344,23 +410,42 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
             if (opensRelease(op, args)) {
                 if (!canChangeRuntime() || !id.equals(wantedPresentation.get())) throw new IllegalStateException("已离开原页面");
                 showReleasePanel(this, args.optBoolean("force"));
-            } else if (INDEPENDENT.contains(op)) {
+            } else if (plays(op, args)) {
+                Presentation request = new Presentation(id, args.optJSONObject("returnItem"), args.optString("seekKey"), args.optLong("seekPositionMs", -1));
+                try {
+                    reply.put("data", preparePlay(request, op, args, true));
+                } catch (NeedsCatalogLock slow) {
+                    Future<JSONObject> pending;
+                    try { pending = slowPlayback.submit(() -> preparePlay(request, op, args, false)); }
+                    catch (RejectedExecutionException busy) { throw new IllegalStateException("原站仍在处理上次请求，可选择直连线路"); }
+                    try { reply.put("data", pending.get(30, TimeUnit.SECONDS)); }
+                    catch (ExecutionException failure) {
+                        if (failure.getCause() instanceof Exception e) throw e;
+                        throw failure;
+                    } catch (TimeoutException timeout) {
+                        wantedPresentation.compareAndSet(id, null);
+                        throw new IllegalStateException("原站准备超时，请选择其他线路");
+                    } finally { pending.cancel(true); }
+                }
+            } else if (INDEPENDENT.contains(op) || "detailPoll".equals(op) || "detailStop".equals(op)) {
                 reply.put("data", perform(id, op, args));
             } else {
-                boolean write = Set.of("select", "add", "playbackSources", "detailPlay", "wexSetup", "play", "resumeHero", "openFeature").contains(op);
+                boolean write = Set.of("select", "add", "playbackSources", "detailPlay", "wexSetup", "openFeature").contains(op);
                 Lock lock = write ? sourceLock.writeLock() : sourceLock.readLock();
                 lock.lockInterruptibly();
-                boolean presenting = presents(op, args);
                 try {
-                    if (presenting) {
-                        presentation = new Presentation(id, args.optJSONObject("returnItem"));
-                        requirePresentation(presentation);
+                    if (write) settingsLock.writeLock().lockInterruptibly();
+                    try {
+                        if (presents(op, args)) {
+                            presentation.set(new Presentation(id, args.optJSONObject("returnItem"), "", -1));
+                            requirePresentation(presentation.get());
+                        }
+                        reply.put("data", perform(id, op, args));
+                    } finally {
+                        presentation.remove();
+                        if (write) settingsLock.writeLock().unlock();
                     }
-                    reply.put("data", perform(id, op, args));
-                } finally {
-                    if (presenting) presentation = null;
-                    lock.unlock();
-                }
+                } finally { lock.unlock(); }
             }
             reply.put("ok", true);
         } catch (Exception | LinkageError error) {
@@ -375,6 +460,46 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
             } catch (JSONException ignored) { return; }
         }
         sendReply(this, web, reply);
+    }
+
+    private JSONObject preparePlay(Presentation request, String op, JSONObject args, boolean fast) throws Exception {
+        Lock directory = sourceLock.writeLock();
+        if (!fast) directory.lockInterruptibly();
+        try {
+            Lock settings = settingsLock.readLock();
+            if (!settings.tryLock(2, TimeUnit.SECONDS)) throw new IllegalStateException("片源设置正在更新，请稍后重试");
+            try {
+                requirePresentation(request);
+                presentation.set(request);
+                fastPlayback.set(fast);
+                return perform(request.id(), op, args);
+            } finally {
+                fastPlayback.remove();
+                presentation.remove();
+                settings.unlock();
+            }
+        } finally {
+            if (!fast) directory.unlock();
+        }
+    }
+
+    // The exact worker identity crosses the main-thread hop even when a cancelled plugin returns late.
+    void withPresentation(Presentation request, Runnable action) {
+        requirePresentation(request);
+        presentation.set(request);
+        try { action.run(); }
+        finally { presentation.remove(); }
+    }
+
+    void withPlaybackPresentation(Presentation request, String physical, Runnable action) {
+        physicalSource = physical;
+        try { withPresentation(request, action); }
+        finally { physicalSource = null; }
+    }
+
+    void linesChanged(String id) {
+        if (visible && pageReady && web != null)
+            web.evaluateJavascript("window.GuanyingLinesChanged && window.GuanyingLinesChanged(" + JSONObject.quote(id) + ")", null);
     }
 
     private static String scriptJson(String value) { return value.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"); }
@@ -486,11 +611,11 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     }
 
     private JSONObject launchNative(Integer cid, Runnable open) throws Exception {
-        Presentation pending = presentation;
+        Presentation pending = presentation.get();
         return launchChecked(this, () -> {
             requirePresentation(pending);
             return canPresent() && (cid == null || cid >= 0 && VodConfig.getCid() == cid);
-        }, open);
+        }, () -> withPresentation(pending, open));
     }
 
     private static JSONObject launchChecked(FragmentActivity owner, BooleanSupplier allowed, Runnable open) throws Exception {
@@ -893,13 +1018,16 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
                 try {
                     lock.lockInterruptibly();
                     try {
-                        if (change.call()) {
-                            library.clearDetails();
-                            runOnUiThread(() -> {
-                                nativeSourceChanged = true;
-                                deliverNativeSourceChange();
-                            });
-                        }
+                        settingsLock.writeLock().lockInterruptibly();
+                        try {
+                            if (change.call()) {
+                                library.clearDetails();
+                                runOnUiThread(() -> {
+                                    nativeSourceChanged = true;
+                                    deliverNativeSourceChange();
+                                });
+                            }
+                        } finally { settingsLock.writeLock().unlock(); }
                     } finally {
                         lock.unlock();
                     }
@@ -965,8 +1093,14 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         super.onResume();
         visible = true;
         openingNativePlayback = false;
+        PlaybackService.catalogResumed(this);
         if (catalog != null) catalog.discovery.nativeScreen(false);
-        if (web != null) web.onResume();
+        if (web != null) {
+            web.onResume();
+            if (resumeCancelledPlay != null) web.evaluateJavascript("window.GuanyingPlayCancelled && window.GuanyingPlayCancelled("
+                    + JSONObject.quote(resumeCancelledPlay) + ")", null);
+        }
+        resumeCancelledPlay = null;
         try {
             startRenderer();
         } catch (RuntimeException ignored) {
@@ -983,8 +1117,11 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
 
     @Override
     protected void onPause() {
-        wantedPresentation.set(null);
+        String previous = wantedPresentation.getAndSet(null);
+        if (previous != null && !previous.equals(launchedId)) resumeCancelledPlay = previous;
+        cancelPlayback(null);
         visible = false;
+        PlaybackService.catalogPaused(this, openingNativePlayback);
         if (catalog != null) catalog.discovery.nativeScreen(true);
         if (web != null) web.onPause();
         super.onPause();
@@ -993,11 +1130,15 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     @Override
     protected void onDestroy() {
         visible = false;
+        PlaybackService.catalogPaused(this, false);
         if (catalog != null) EventBus.getDefault().unregister(this);
         if (rendererStarted) DLNARendererService.stop(this);
+        playback.shutdownNow();
+        slowPlayback.shutdownNow();
         workers.shutdownNow();
         localReads.shutdownNow();
         remoteSuggestions.shutdownNow();
+        GuanyingSwitchLines.detach(this);
         if (catalog != null) catalog.close();
         if (library != null) library.close();
         if (web != null) {

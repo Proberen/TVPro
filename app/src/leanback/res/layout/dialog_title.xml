@@ -4,7 +4,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/shape_dialog_glass_panel"
+    android:background="@drawable/shape_player_child_sheet_panel"
     android:orientation="vertical">
 
     <androidx.appcompat.widget.LinearLayoutCompat
@@ -22,8 +22,9 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="@string/dialog_select_title"
-            android:textColor="@color/white"
-            android:textSize="16sp" />
+            android:fontFamily="sans-serif-medium"
+            android:textColor="@color/guanying_text"
+            android:textSize="20sp" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -39,6 +40,6 @@
         android:paddingBottom="24dp"
         app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
         app:maxHeight="204dp"
-        tools:listitem="@layout/adapter_track" />
+        tools:listitem="@layout/adapter_title" />
 
 </androidx.appcompat.widget.LinearLayoutCompat>

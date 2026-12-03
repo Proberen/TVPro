@@ -11,4 +11,9 @@
     <color name="guanying_control">#14F4F1EA</color>
     <color name="guanying_control_active">#2EF4F1EA</color>
     <color name="guanying_progress">#D89B48</color>
+    <color name="tvpro_player_glass">#EF15171B</color>
+    <color name="tvpro_player_raised">#F51B1D22</color>
+    <color name="tvpro_player_border">#32F6F2E9</color>
+    <color name="tvpro_timeline_buffered">#B9B6B0</color>
+    <color name="tvpro_timeline_remaining">#54565A</color>
 </resources>

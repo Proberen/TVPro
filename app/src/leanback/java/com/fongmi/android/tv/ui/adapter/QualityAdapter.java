@@ -4,9 +4,12 @@ import android.view.LayoutInflater;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
+import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.ui.dialog.ChoiceDialog;
 import com.fongmi.android.tv.databinding.AdapterQualityBinding;
 
 public class QualityAdapter extends RecyclerView.Adapter<QualityAdapter.ViewHolder> {
@@ -50,6 +53,19 @@ public class QualityAdapter extends RecyclerView.Adapter<QualityAdapter.ViewHold
         holder.binding.text.setText(result.getUrl().n(position));
         holder.binding.text.setOnClickListener(v -> onItemClick(position));
         holder.binding.text.setSelected(result.getUrl().getPosition() == position);
+    }
+
+    public void showChoices(FragmentActivity activity) {
+        Result opened = result;
+        String[] labels = new String[getItemCount()];
+        for (int index = 0; index < labels.length; index++) {
+            String label = opened.getUrl().n(index);
+            labels[index] = label.isEmpty() ? activity.getString(R.string.tvpro_player_quality_level, index + 1) : label;
+        }
+        int current = opened.getUrl().getPosition();
+        ChoiceDialog.showSingle(activity, R.string.tvpro_player_quality, labels, current, index -> {
+            if (result == opened && index != opened.getUrl().getPosition()) onItemClick(index);
+        });
     }
 
     private void onItemClick(int position) {

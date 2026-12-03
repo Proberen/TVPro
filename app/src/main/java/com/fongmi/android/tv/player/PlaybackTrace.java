@@ -1,6 +1,10 @@
 package com.fongmi.android.tv.player;
 
+import android.os.Bundle;
 import android.os.SystemClock;
+import android.util.Log;
+
+import androidx.media3.common.MediaMetadata;
 
 import com.github.catvod.crawler.SpiderDebug;
 
@@ -98,6 +102,28 @@ public final class PlaybackTrace {
 
     synchronized boolean hasStage(Stage stage) {
         return stageTimes.containsKey(stage);
+    }
+
+    private static final String REQUEST_ID = "tvpro.request";
+
+    public static String newRequestId() {
+        return createId(SystemClock.elapsedRealtime(), SEQUENCE.incrementAndGet());
+    }
+
+    public static MediaMetadata forRequest(MediaMetadata metadata, String rid) {
+        Bundle extras = metadata.extras == null ? new Bundle() : new Bundle(metadata.extras);
+        extras.putString(REQUEST_ID, rid);
+        return metadata.buildUpon().setExtras(extras).build();
+    }
+
+    static String requestId(MediaMetadata metadata) {
+        return metadata == null || metadata.extras == null ? null : metadata.extras.getString(REQUEST_ID);
+    }
+
+    /** Only opaque, app-generated request IDs and fixed stage labels are logged. */
+    public static void perf(String rid, String stage) {
+        if (rid == null || rid.isEmpty() || rid.length() > 96) return;
+        Log.i("tvpro-perf", "rid=" + rid + " stage=" + stage + " elapsedRealtimeMs=" + SystemClock.elapsedRealtime());
     }
 
     public static String normalize(String traceId) {

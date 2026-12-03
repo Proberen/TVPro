@@ -2,9 +2,10 @@
 <androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:theme="@style/TVProPlayerSheetTheme"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/shape_dialog_glass_panel"
+    android:background="@drawable/shape_player_child_sheet_panel"
     android:orientation="vertical">
 
     <androidx.appcompat.widget.LinearLayoutCompat
@@ -22,18 +23,19 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="@string/offset_setting"
-            android:textAppearance="?attr/textAppearanceHeadlineSmall"
-            android:textColor="@color/white" />
+            android:fontFamily="sans-serif-medium"
+            android:textSize="20sp"
+            android:textColor="@color/guanying_text" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/reset"
-            style="@style/Widget.Material3.Button.TonalButton"
+            style="@style/TVProPlayerSheetAction"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:focusable="true"
             android:focusableInTouchMode="true"
             android:text="@string/danmaku_reset"
-            android:textColor="@color/white" />
+            android:textColor="@color/guanying_text" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -65,7 +67,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:textAppearance="?attr/textAppearanceBodyMedium"
-                android:textColor="@color/white" />
+                android:textColor="@color/guanying_text" />
 
         </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -79,6 +81,9 @@
             android:stepSize="100"
             android:valueFrom="-10000"
             android:valueTo="10000"
+            app:thumbColor="@color/guanying_focus"
+            app:trackColorActive="@color/guanying_text"
+            app:trackColorInactive="@color/tvpro_timeline_remaining"
             app:tickVisible="false" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
@@ -111,7 +116,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:textAppearance="?attr/textAppearanceBodyMedium"
-                android:textColor="@color/white" />
+                android:textColor="@color/guanying_text" />
 
         </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -125,6 +130,9 @@
             android:stepSize="100"
             android:valueFrom="-10000"
             android:valueTo="10000"
+            app:thumbColor="@color/guanying_focus"
+            app:trackColorActive="@color/guanying_text"
+            app:trackColorInactive="@color/tvpro_timeline_remaining"
             app:tickVisible="false" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>

@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:theme="@style/TVProPlayerSheetTheme"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:paddingHorizontal="48dp">
+    android:background="@drawable/shape_player_child_sheet_panel"
+    android:paddingHorizontal="28dp"
+    android:paddingVertical="12dp">
 
     <com.google.android.material.slider.Slider
         android:id="@+id/slider"
@@ -12,6 +15,9 @@
         android:stepSize="0.5"
         android:valueFrom="2"
         android:valueTo="5"
+        app:thumbColor="@color/guanying_focus"
+        app:trackColorActive="@color/guanying_text"
+        app:trackColorInactive="@color/tvpro_timeline_remaining"
         app:tickVisible="false" />
 
 </FrameLayout>

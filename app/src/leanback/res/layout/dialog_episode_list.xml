@@ -2,9 +2,10 @@
 <androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/root"
+    android:theme="@style/TVProPlayerSheetTheme"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/shape_quick_search_dialog"
+    android:background="@drawable/shape_player_child_sheet_panel"
     android:clipChildren="false"
     android:clipToPadding="false"
     android:orientation="vertical"
@@ -13,12 +14,12 @@
 
     <com.google.android.material.textview.MaterialTextView
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="64dp"
         android:gravity="center_vertical"
         android:text="@string/play_episodes"
-        android:textColor="@color/white"
-        android:textSize="18sp"
-        android:textStyle="bold" />
+        android:textColor="@color/guanying_text"
+        android:textSize="22sp"
+        android:fontFamily="sans-serif-medium" />
 
     <androidx.leanback.widget.HorizontalGridView
         android:id="@+id/flag"
@@ -33,7 +34,7 @@
         android:id="@+id/array"
         android:layout_width="match_parent"
         android:layout_height="40dp"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="14dp"
         android:clipChildren="false"
         android:clipToPadding="false"
         android:visibility="gone"
@@ -45,7 +46,7 @@
         android:id="@+id/episode"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="14dp"
         android:layout_weight="1"
         android:clipChildren="false"
         android:clipToPadding="false"

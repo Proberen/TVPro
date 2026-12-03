@@ -260,6 +260,9 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     protected void onPrepare() {
     }
 
+    protected void onVerifiedOutput(String rid, boolean video) {
+    }
+
     protected void onExoFirstFrame() {
         View progress = getExoView().getRootView().findViewById(R.id.progress);
         if (progress != null) progress.setVisibility(View.GONE);
@@ -700,6 +703,11 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             if (!isOwner()) return;
             nativeOutputPending = false;
             syncShutter();
+        }
+
+        @Override
+        public void onVerifiedOutput(String rid, boolean video) {
+            if (isOwner() && !isFinishing() && !isDestroyed() && !isPlaybackExiting()) PlaybackActivity.this.onVerifiedOutput(rid, video);
         }
 
         @Override

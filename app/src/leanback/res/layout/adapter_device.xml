@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/shape_accent"
+    android:background="@drawable/selector_player_child_sheet_button"
+    android:focusable="true"
+    android:minHeight="48dp"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="6dp"
     android:gravity="center_vertical"
     android:orientation="horizontal">
 
@@ -11,12 +16,13 @@
         android:id="@+id/type"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        app:tint="@color/guanying_text"
         tools:src="@drawable/ic_cast_tv" />
 
     <androidx.appcompat.widget.LinearLayoutCompat
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
+        android:layout_marginStart="12dp"
         android:orientation="vertical">
 
         <com.google.android.material.textview.MaterialTextView
@@ -24,7 +30,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:singleLine="true"
-            android:textColor="?attr/colorOnSurface"
+            android:ellipsize="end"
+            android:textColor="@color/guanying_text"
             android:textSize="14sp"
             tools:text="Google Chrome Cast" />
 
@@ -34,7 +41,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:singleLine="true"
-            android:textColor="?attr/colorOnSurface"
+            android:ellipsize="end"
+            android:textColor="@color/guanying_muted"
             android:textSize="12sp"
             tools:text="127.0.0.1" />
 

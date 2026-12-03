@@ -23,6 +23,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 import okhttp3.HttpUrl;
@@ -31,11 +35,19 @@ import okhttp3.HttpUrl;
 public final class DirectPlayback {
     private static final Pattern MEDIA_PATH = Pattern.compile(".*\\.(?:m3u8|mpd|mp4|m4v|mkv|webm|flv|ts|mov|avi|mp3|m4a|aac|flac|ogg|wav)$");
     private static final int MAX_CHARS = 256 * 1024;
-    private static final int MAX_SNAPSHOTS = 8;
+    private static final android.util.LruCache<String, DirectPlayback> session = new android.util.LruCache<>(32);
+    private static final ThreadPoolExecutor writer = new ThreadPoolExecutor(0, 1, 20, TimeUnit.SECONDS, new ArrayBlockingQueue<>(8));
+    private static final Pattern PRIVATE_PATH = Pattern.compile("(?i)(?:auth|sign|token|secret|ticket|credential|private|expires|key=)|[a-z0-9_-]{24,}|[0-9]{9,}");
+    private final String memoryToken;
+    private boolean confirmed;
     private final JSONObject data;
 
-    private DirectPlayback(JSONObject data) {
+    private DirectPlayback(JSONObject data) { this(data, UUID.randomUUID().toString(), false); }
+
+    private DirectPlayback(JSONObject data, String token, boolean confirmed) {
         this.data = data;
+        this.memoryToken = token;
+        this.confirmed = confirmed;
     }
 
     static HttpUrl mediaUrl(String raw) {
@@ -76,29 +88,54 @@ public final class DirectPlayback {
     }
 
     static boolean saved(String token) {
-        return disk().contains(token);
+        return session.get(token) != null || disk().contains(token);
     }
 
-    String save() throws JSONException {
-        return persist(data.toString());
+    String token() { return memoryToken; }
+    String save() { session.put(memoryToken, this); return memoryToken; }
+
+    static boolean publicAddress(String raw) {
+        HttpUrl url = HttpUrl.parse(raw);
+        return url != null && url.query() == null && url.fragment() == null && url.username().isEmpty()
+                && url.password().isEmpty() && url.encodedPath().matches("/[A-Za-z0-9/._-]*")
+                && !PRIVATE_PATH.matcher(url.encodedPath()).find();
     }
 
-    private static synchronized String persist(String json) throws JSONException {
-        SharedPreferences disk = disk();
-        JSONArray order = new JSONArray(disk.getString("order", "[]"));
-        SharedPreferences.Editor edit = disk.edit();
-        while (order.length() >= MAX_SNAPSHOTS) edit.remove((String) order.remove(0));
-        String token = UUID.randomUUID().toString();
-        edit.putString(token, json).putString("order", order.put(token).toString()).apply();
-        return token;
+    boolean publicPlaylist() throws JSONException {
+        JSONObject headers = data.getJSONObject("headers");
+        for (Iterator<String> it = headers.keys(); it.hasNext();) if (headers.getJSONObject(it.next()).length() > 0) return false;
+        String poster = data.optString("pic"), id = data.optString("id");
+        if (!poster.isEmpty() && !publicAddress(poster) || !id.matches("[A-Za-z0-9._-]{1,80}") || PRIVATE_PATH.matcher(id).find()) return false;
+        JSONArray episodes = data.getJSONArray("episodes");
+        for (int i = 0; i < episodes.length(); i++) if (!publicAddress(episodes.getJSONArray(i).getString(1))) return false;
+        return true;
+    }
+
+    /** First verified output promotes an ordinary public playlist to the existing bounded resume store. */
+    public synchronized void confirmed() {
+        if (confirmed) return;
+        try {
+            writer.execute(() -> {
+                try {
+                    if (!publicPlaylist()) return;
+                    SharedPreferences disk = disk();
+                    JSONArray order = new JSONArray(disk.getString("order", "[]"));
+                    SharedPreferences.Editor edit = disk.edit();
+                    while (order.length() >= 8) edit.remove(order.remove(0).toString());
+                    edit.putString(memoryToken, data.toString()).putString("order", order.put(memoryToken).toString()).apply();
+                } catch (JSONException ignored) { /* A missing snapshot can be reconstructed at its original site. */ }
+            });
+            confirmed = true;
+        } catch (RejectedExecutionException busy) { /* The current process still owns this playlist. */ }
     }
 
     public static DirectPlayback load(String token, int cid, String site, String id) throws IOException {
         if (token != null && !token.isEmpty()) {
             try {
-                JSONObject data = new JSONObject(disk().getString(token, ""));
+                DirectPlayback memory = session.get(token);
+                JSONObject data = memory != null ? memory.data : new JSONObject(disk().getString(token, ""));
                 if (data.getInt("cid") == cid && data.getString("site").equals(site) && data.getString("id").equals(id))
-                    return new DirectPlayback(data);
+                    return memory != null ? memory : new DirectPlayback(data, token, true);
             } catch (JSONException ignored) { }
         }
         throw new IOException("直连线路已更新，请返回详情重新选择");

@@ -18,7 +18,6 @@ import android.widget.ScrollView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 import androidx.core.widget.TextViewCompat;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
@@ -44,6 +43,7 @@ public final class ChoiceDialog extends DialogFragment {
     private boolean[] checked;
     private int selected = -1;
     private boolean multi;
+    private boolean playerPanel;
     private boolean showCancel = true;
     private boolean dismissOnChoice = true;
     private OnChoice choice;
@@ -171,6 +171,7 @@ public final class ChoiceDialog extends DialogFragment {
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
+        playerPanel = LightDialog.isPlayerPanel(requireActivity());
         Dialog dialog = new Dialog(requireContext());
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setContentView(createView(LayoutInflater.from(requireContext())));
@@ -188,7 +189,7 @@ public final class ChoiceDialog extends DialogFragment {
         boolean land = ResUtil.isLand(requireContext());
         params.width = (int) (ResUtil.getScreenWidth(requireContext()) * (land ? 0.52f : 0.9f));
         params.height = WindowManager.LayoutParams.WRAP_CONTENT;
-        params.dimAmount = 0.58f;
+        params.dimAmount = playerPanel ? 0.36f : 0.58f;
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.getDecorView().setPadding(0, 0, 0, 0);
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
@@ -201,15 +202,15 @@ public final class ChoiceDialog extends DialogFragment {
         if (showCancel && !multi && items != null && items.length > 0 && negative == null) negative = getString(R.string.dialog_negative);
         LinearLayout root = new LinearLayout(requireContext());
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundResource(R.drawable.shape_shell_proxy_dialog);
+        root.setBackgroundResource(playerPanel ? R.drawable.shape_player_child_sheet_panel : R.drawable.shape_shell_proxy_dialog);
         int vertical = dp(24);
         int horizontal = dp(actionCount() >= 3 ? 18 : 24);
         root.setPadding(horizontal, vertical, horizontal, vertical);
 
         MaterialTextView titleView = new MaterialTextView(requireContext());
         titleView.setText(title);
-        titleView.setTextColor(Color.parseColor("#202124"));
-        titleView.setTextSize(18);
+        titleView.setTextColor(playerPanel ? LightDialog.PLAYER_TEXT : Color.parseColor("#202124"));
+        titleView.setTextSize(playerPanel ? 20 : 18);
         titleView.setGravity(Gravity.CENTER_VERTICAL);
         titleView.setSingleLine(false);
         root.addView(titleView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -223,7 +224,7 @@ public final class ChoiceDialog extends DialogFragment {
     private void addMessage(LinearLayout root) {
         MaterialTextView messageView = new MaterialTextView(requireContext());
         messageView.setText(message);
-        messageView.setTextColor(Color.parseColor("#5F6368"));
+        messageView.setTextColor(playerPanel ? LightDialog.PLAYER_MUTED : Color.parseColor("#5F6368"));
         messageView.setTextSize(14);
         messageView.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -257,10 +258,11 @@ public final class ChoiceDialog extends DialogFragment {
         button.setInsetBottom(0);
         button.setStrokeWidth(dp(1));
         button.setCornerRadius(dp(6));
+        if (playerPanel) LightDialog.stylePlayerButton(button);
         setItemEnabled(button, position);
         button.setText(itemText(position));
         styleItem(button, position);
-        button.setOnFocusChangeListener((view, hasFocus) -> styleItem(button, position));
+        if (!playerPanel) button.setOnFocusChangeListener((view, hasFocus) -> styleItem(button, position));
         button.setOnClickListener(view -> onItemClick(position));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
         params.bottomMargin = dp(8);
@@ -269,7 +271,7 @@ public final class ChoiceDialog extends DialogFragment {
     }
 
     private CharSequence itemText(int position) {
-        return items[position];
+        return playerPanel && itemSelected(position) ? TextUtils.concat("✓  ", items[position]) : items[position];
     }
 
     private boolean itemSelected(int position) {
@@ -288,6 +290,10 @@ public final class ChoiceDialog extends DialogFragment {
     }
 
     private void styleItem(MaterialButton button, int position) {
+        if (playerPanel) {
+            button.setSelected(itemSelected(position));
+            return;
+        }
         if (!itemEnabled(position)) {
             button.setTextColor(ColorStateList.valueOf(Color.parseColor("#9AA0A6")));
             button.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#F1F3F4")));
@@ -393,10 +399,7 @@ public final class ChoiceDialog extends DialogFragment {
         button.setCornerRadius(dp(6));
         button.setFocusable(true);
         button.setFocusableInTouchMode(Util.isLeanback());
-        button.setTextColor(ContextCompat.getColorStateList(requireContext(), primary ? R.color.dialog_primary_button_text : R.color.dialog_outlined_button_text));
-        button.setBackgroundTintList(ContextCompat.getColorStateList(requireContext(), primary ? R.color.dialog_primary_button_bg : R.color.dialog_outlined_button_bg));
-        button.setStrokeColor(ContextCompat.getColorStateList(requireContext(), R.color.dialog_outlined_button_stroke));
-        button.setStrokeWidth(primary ? 0 : dp(1));
+        LightDialog.styleActionButton(button, primary, playerPanel, requireContext());
         button.setOnClickListener(listener);
         LinearLayout.LayoutParams params = compact ? new LinearLayout.LayoutParams(0, dp(40), 1) : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
         params.leftMargin = first ? 0 : dp(compact ? 6 : 12);

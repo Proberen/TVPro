@@ -1,5 +1,23 @@
 <resources xmlns:xliff="http://schemas.android.com/apk/res-auto">
 
+    <string name="tvpro_player_tracks">轨道</string>
+    <string name="tvpro_player_speed">倍速</string>
+    <string name="tvpro_player_engine">播放设置</string>
+    <string name="tvpro_player_parse">解析方式</string>
+    <string name="tvpro_player_scale">画面比例</string>
+    <string name="tvpro_player_episode_layout">选集显示</string>
+    <string name="tvpro_player_one_column">单列</string>
+    <string name="tvpro_player_two_columns">双列</string>
+    <string name="tvpro_player_short_title">精简集名</string>
+    <string name="tvpro_player_codec">解码能力</string>
+    <string name="tvpro_player_network_test">线路诊断</string>
+    <string name="tvpro_player_more">更多</string>
+    <string name="tvpro_player_quality_level">档位 %1$d</string>
+    <string name="tvpro_player_quality">画质</string>
+    <string name="tvpro_player_advanced">高级选项</string>
+    <string name="tvpro_player_collapse">收起高级选项</string>
+    <string name="tvpro_player_extras">播放工具</string>
+
     <!-- Home -->
     <string name="home_vod">Vod</string>
     <string name="home_live">Live</string>
