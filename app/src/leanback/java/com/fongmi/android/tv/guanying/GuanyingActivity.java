@@ -12,6 +12,8 @@ import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.KeyEvent;
@@ -107,12 +109,18 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     private static final String CHANGE_LINE = "guanying.changeLine";
     private static final Set<String> MEDIA_SCHEMES = Set.of("content", "file", "smb", "rtmp", "rtsp", "http", "https",
             "ed2k", "magnet", "thunder", "jianpian");
-    private final ExecutorService workers = Executors.newFixedThreadPool(4);
+    private final ExecutorService workers = Executors.newFixedThreadPool(6);
     private static final Set<String> INDEPENDENT = Set.of("heroResume", "suggest", "themeGet", "themeSet", "cacheInfo", "cacheClear");
     private final ExecutorService localReads = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(16), new ThreadPoolExecutor.CallerRunsPolicy());
     private final ExecutorService remoteSuggestions = new ThreadPoolExecutor(0, 2, 15, TimeUnit.SECONDS, new SynchronousQueue<>());
-    private final ReentrantReadWriteLock sourceLock = new ReentrantReadWriteLock(true);
+    private final ReentrantReadWriteLock sourceLock = new ReentrantReadWriteLock();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable deferredBootConfig = () -> {
+        if (isFinishing() || isDestroyed()) return;
+        LiveConfig.get().init().load();
+        WallConfig.get().init();
+    };
     private final AtomicReference<String> wantedPresentation = new AtomicReference<>();
     record Presentation(String id, JSONObject item, String seekKey, long seekPosition) {}
     private final ThreadLocal<Presentation> presentation = new ThreadLocal<>();
@@ -330,8 +338,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         setContentView(web);
         web.requestFocus();
         web.loadUrl(HOME);
-        LiveConfig.get().init().load();
-        WallConfig.get().init();
+        main.postDelayed(deferredBootConfig, 1500);
     }
 
     private final class Bridge {
@@ -427,7 +434,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
                         throw new IllegalStateException("原站准备超时，请选择其他线路");
                     } finally { pending.cancel(true); }
                 }
-            } else if (INDEPENDENT.contains(op) || "detailPoll".equals(op) || "detailStop".equals(op)) {
+            } else if (INDEPENDENT.contains(op) || "detailPoll".equals(op) || "detailStop".equals(op) || "detailExpand".equals(op)) {
                 reply.put("data", perform(id, op, args));
             } else {
                 boolean write = Set.of("select", "add", "playbackSources", "detailPlay", "wexSetup", "openFeature").contains(op);
@@ -544,6 +551,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
             case "search" -> catalog.search(args.getString("query"), Math.max(1, args.optInt("page", 1)));
             case "detailStart" -> catalog.discovery.start(Long.parseLong(requestId), args);
             case "detailPoll" -> catalog.discovery.poll(args.getString("searchId"), args.optInt("after", 0));
+            case "detailExpand" -> catalog.discovery.expand(args.getString("searchId"));
             case "detailStop" -> {
                 catalog.discovery.stop(args.getString("searchId"));
                 yield new JSONObject();
@@ -1130,6 +1138,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     @Override
     protected void onDestroy() {
         visible = false;
+        main.removeCallbacks(deferredBootConfig);
         PlaybackService.catalogPaused(this, false);
         if (catalog != null) EventBus.getDefault().unregister(this);
         if (rendererStarted) DLNARendererService.stop(this);

@@ -23,6 +23,10 @@
   var suggestionSeq = 0;
   var rankGroup = { id: 'douban_rank', name: '豆瓣榜单', subs: [] };
   var tabs = { home: page('home'), category: page('category'), search: page('search'), more: page('more') };
+  var libraryTabs = { keep: page('library'), history: page('library') };
+  libraryTabs.keep.section = 'keep';
+  libraryTabs.history.section = 'history';
+  var topLevelTabs = { home: true, category: true, search: true, more: true };
   var view = tabs.home;
   var stack = [];
   var painted = null;
@@ -38,9 +42,27 @@
   var noticeTimer;
   var focusIndex;
   var sidebarReturn = null;
+  var topbarFallbackView = null;
+  var lastInputAt = 0;
   var savingPlayback = false;
   var detailRun = null;
   var lineQualities = new WeakMap();
+  function createPane(name) {
+    var node = document.createElement('div');
+    node.className = 'screen-pane';
+    node.setAttribute('data-pane', name);
+    node.hidden = true;
+    screen.appendChild(node);
+    return node;
+  }
+  var panes = {
+    home: createPane('home'),
+    category: createPane('category'),
+    search: createPane('search'),
+    more: createPane('more'),
+    stage: createPane('stage')
+  };
+  function paneFor(v) { return (v && panes[v.kind]) || panes.stage; }
   var featureGroups = [
     { label: '观影空间', items: [
       { id: 'live', label: '直播频道', icon: 'M3 5h18v13H3z M8 21h8 M10 9l5 3-5 3z' },
@@ -370,6 +392,7 @@
     shelf = { status: 'idle', error: '', watch: [], following: [] };
     playedKey = '';
     returningFromPlayer = false;
+    Object.keys(panes).forEach(function (name) { panes[name].textContent = ''; });
   }
 
   function prepare(v) {
@@ -379,6 +402,7 @@
     if (v.kind === 'search') cancelSuggestions(v);
     v.ticket++;
     v.status = 'idle';
+    v.dirty = false;
     v.error = '';
     v.items = [];
     v.discovery = null;
@@ -529,9 +553,18 @@
     });
   }
 
+  function isIndexOnlyFeature(item) {
+    if (!item) return true;
+    return str(item.site).toLowerCase() === 'douban' || str(item.id).indexOf('msearch:') === 0;
+  }
+
   function readFeature() {
     var resource = home;
     var item = resource.feature;
+    if (isIndexOnlyFeature(item)) {
+      resource.featureStatus = 'ready';
+      return;
+    }
     resource.featureStatus = 'loading';
     request('detail', { site: str(item.site), id: str(item.id) }, function (data, error) {
       if (resource !== home) return;
@@ -683,7 +716,10 @@
     if (v.kind === 'home' && (shelf.status === 'idle' || shelf.dirty)) readShelf();
     if (!sources.active) return;
     if ((v.kind === 'home' || v.kind === 'category') && home.status === 'idle') readHome();
-    if (v.kind === 'home' && heroResume.settled && !heroResume.record && home.feature && home.featureStatus === 'idle') readFeature();
+    if (v.kind === 'home' && heroResume.settled && !heroResume.record && home.feature && home.featureStatus === 'idle') {
+      if (isIndexOnlyFeature(home.feature)) home.featureStatus = 'ready';
+      else readFeature();
+    }
     if (v.kind === 'category' && home.status === 'ready' && v.status === 'idle') {
       if (!v.group || v.group === rankGroup) {
         var provided = home.groups.find(function (group) { return group.id === rankGroup.id; });
@@ -794,6 +830,8 @@
       v.item.followed = !!data.followed;
       if (v.data) v.data.followed = !!data.followed;
       if (home.feature && home.detail && itemKey(home.feature) === key) home.detail.followed = !!data.followed;
+      if (libraryTabs.keep.section === 'following') libraryTabs.keep.dirty = true;
+      if (libraryTabs.history.section === 'following') libraryTabs.history.dirty = true;
       scheduleShelf();
       if (view === v || view.kind === 'home') show();
       if (view === v) toast(data.followed ? '已加入追剧' : '已取消追剧');
@@ -864,12 +902,13 @@
   }
 
   function renderHome() {
-    var heroSlot = screen.querySelector('.home-hero');
+    var pane = panes.home;
+    var heroSlot = pane.querySelector('.home-hero');
     if (!heroSlot) {
-      heroSlot = append(screen, 'div', 'home-hero');
-      append(screen, 'div', 'shelves');
+      heroSlot = append(pane, 'div', 'home-hero');
+      append(pane, 'div', 'shelves');
     }
-    var shelves = screen.querySelector('.shelves');
+    var shelves = pane.querySelector('.shelves');
     if (heroResume.record) {
       renderResumeHero(heroSlot, heroResume.display);
       renderShelves(shelves);
@@ -972,7 +1011,7 @@
     v.error = '';
     v.status = 'idle';
     // A different filter starts its result grid at the beginning.
-    var panel = screen.querySelector('.catalog-results');
+    var panel = panes.category.querySelector('.catalog-results');
     if (panel) panel.scrollTop = 0;
     show();
   }
@@ -1011,10 +1050,24 @@
   }
 
   function prefetchCategory(v, panel, cardNode) {
-    if (modal || view !== v || !screen.contains(panel) || v.status !== 'ready' || !v.more) return;
-    var near = cardNode ? Array.prototype.indexOf.call(cardNode.parentNode.children, cardNode) >= v.items.length - 8 :
-      panel.clientHeight > 0 && panel.scrollTop > 0 && panel.scrollTop + panel.clientHeight * 1.7 >= panel.scrollHeight;
+    if (modal || view !== v || !panes.category.contains(panel) || v.status !== 'ready' || !v.more) return;
+    var near;
+    if (cardNode) {
+      near = Array.prototype.indexOf.call(cardNode.parentNode.children, cardNode) >= v.items.length - 8;
+    } else {
+      var underfilled = (v.items.length < 16 || (panel.clientHeight > 0 && panel.scrollHeight <= panel.clientHeight * 1.35)) && v.page < 5;
+      var nearBottom = panel.clientHeight > 0 && panel.scrollTop + panel.clientHeight * 1.8 >= panel.scrollHeight;
+      near = underfilled || nearBottom;
+    }
     if (near) { listPage(v, true); listContent(panel, v); focusIndex = null; }
+  }
+
+  function scheduleCategoryFill(v, panel) {
+    if (v.fillFrame) cancelAnimationFrame(v.fillFrame);
+    v.fillFrame = requestAnimationFrame(function () {
+      v.fillFrame = 0;
+      prefetchCategory(v, panel);
+    });
   }
 
   function fetchedLabel(v) {
@@ -1025,43 +1078,64 @@
   }
 
   function renderCategory(v) {
+    var pane = panes.category;
     var group = v.group;
-    var layout = screen.querySelector('.category-layout');
-    if (!layout || layout.group !== group || layout.sub !== v.sub || layout.groups !== home.groups) {
-      var railTop = layout ? layout.querySelector('.category-rail').scrollTop : 0;
-      screen.textContent = '';
-      layout = append(screen, 'div', 'category-layout');
-      layout.group = group;
-      layout.sub = v.sub;
+    var layout = pane.querySelector('.category-layout');
+    if (!layout || layout.groups !== home.groups) {
+      var railTop = layout && layout.sidebar ? layout.sidebar.scrollTop : 0;
+      pane.textContent = '';
+      layout = append(pane, 'div', 'category-layout');
       layout.groups = home.groups;
-      var sidebar = scrolling(append(layout, 'aside', 'category-rail'), 'groups', 'y');
+      var sidebar = layout.sidebar = scrolling(append(layout, 'aside', 'category-rail'), 'groups', 'y');
       append(sidebar, 'p', 'eyebrow', '分类');
       var groups = home.groups.some(function (g) { return g.id === rankGroup.id; }) ? home.groups : home.groups.concat(rankGroup);
-      groups.forEach(function (g) {
+      layout.groupButtons = groups.map(function (g) {
         var b = button(sidebar, 'group:' + str(g.id), str(g.name), 'group single-line', function () {
           chooseGroup(v, g, array(g.subs)[0] || null);
         });
-        selectMark(b, group === g);
+        b.groupItem = g;
+        return b;
       });
       sidebar.scrollTop = railTop;
-      var body = append(layout, 'div', 'category-body');
+      var body = layout.body = append(layout, 'div', 'category-body');
       var head = append(body, 'div', 'section-head');
-      append(head, 'h1', 'page-title', group ? str(group.name) : '分类');
+      layout.heading = append(head, 'h1', 'page-title', group ? str(group.name) : '分类');
       layout.timestamp = append(head, 'span', 'quiet fetched');
-      var subs = array(group && group.subs);
-      if (subs.length) {
-        var filters = scrolling(row(body, 'rail sub-rail'), 'subcategories', 'x');
-        subs.forEach(function (sub) {
-          var b = button(filters, 'sub:' + str(sub.id), str(sub.name), 'chip', function () { chooseGroup(v, group, sub); });
-          selectMark(b, v.sub === sub);
-        });
-      }
+      layout.subRail = null;
+      layout.subButtons = [];
       var list = layout.list = scrolling(append(body, 'div', 'catalog-results'), 'list', 'y');
       list.addEventListener('scroll', function () { prefetchCategory(v, list); }, { passive: true });
+      list.addEventListener('wheel', function (e) { if (e.deltaY > 0) prefetchCategory(v, list); }, { passive: true });
       list.addEventListener('focusin', function (e) {
         var cardNode = e.target.closest('.card');
         if (cardNode) prefetchCategory(v, list, cardNode);
       });
+      layout.group = undefined;
+      layout.sub = undefined;
+    }
+    if (layout.group !== group || layout.sub !== v.sub) {
+      var groupChanged = layout.group !== group;
+      layout.group = group;
+      layout.sub = v.sub;
+      layout.groupButtons.forEach(function (b) { selectMark(b, b.groupItem === group); });
+      text(layout.heading, group ? str(group.name) : '分类');
+      if (groupChanged) {
+        if (layout.subRail) { layout.subRail.remove(); layout.subRail = null; }
+        var subs = array(group && group.subs);
+        if (subs.length) {
+          var filters = layout.subRail = scrolling(el('div', 'rail sub-rail'), 'subcategories', 'x');
+          filters.setAttribute('data-row', '');
+          layout.body.insertBefore(filters, layout.list);
+          layout.subButtons = subs.map(function (sub) {
+            var b = button(filters, 'sub:' + str(sub.id), str(sub.name), 'chip', function () { chooseGroup(v, group, sub); });
+            b.subItem = sub;
+            return b;
+          });
+        } else {
+          layout.subButtons = [];
+        }
+      }
+      layout.subButtons.forEach(function (b) { selectMark(b, b.subItem === v.sub); });
     }
     var panel = layout.list;
     var isRank = group && group.id === rankGroup.id;
@@ -1071,7 +1145,7 @@
     text(layout.timestamp, state === 'items' ? fetchedLabel(v) : '');
     if (state !== 'items' || state !== panel.state) panel.textContent = '';
     panel.state = state;
-    if (state === 'items') { listContent(panel, v); return; }
+    if (state === 'items') { listContent(panel, v); scheduleCategoryFill(v, panel); return; }
     if (state === 'source') { unavailableSource(panel); return; }
     if (state === 'rank') {
       var box = stateBlock(panel, '当前片单没有提供可用的豆瓣榜单', '');
@@ -1094,13 +1168,13 @@
     var query = v.draft.trim();
     if (v.composing || query === v.query && v.status === 'loading') return;
     if (!query) {
-      var field = screen.querySelector('.field');
+      var field = panes.search.querySelector('.field');
       if (field) moveFocus(field);
       return;
     }
     cancelSuggestions(v);
     v.draft = v.query = query;
-    var input = screen.querySelector('[data-key="query"]');
+    var input = panes.search.querySelector('[data-key="query"]');
     if (input) input.value = query;
     v.status = 'idle';
     show('search-submit');
@@ -1114,7 +1188,7 @@
   }
 
   function drawSuggestions(v, words) {
-    var rail = screen.querySelector('.suggestions');
+    var rail = panes.search.querySelector('.suggestions');
     if (!rail || view !== v) return;
     var active = document.activeElement;
     var focused = rail.contains(active) && active.textContent;
@@ -1160,7 +1234,7 @@
   }
 
   function makeSearch(v) {
-    var body = append(screen, 'div', 'page search-page');
+    var body = append(panes.search, 'div', 'page search-page');
     append(body, 'h1', 'page-title', '搜索');
     var form = row(body, 'search-form', 'form');
     form.onsubmit = function (event) { event.preventDefault(); runSearch(v); };
@@ -1200,23 +1274,33 @@
   }
 
   function renderSearch(v) {
-    var results = screen.querySelector('.search-results');
-    if (!results) { makeSearch(v); results = screen.querySelector('.search-results'); }
+    var pane = panes.search;
+    var results = pane.querySelector('.search-results');
+    if (!results) { makeSearch(v); results = pane.querySelector('.search-results'); }
+    var field = pane.querySelector('[data-key="query"]');
+    if (field && document.activeElement !== field && field.value !== v.draft) field.value = v.draft;
     if (sources.status !== 'ready' || !sources.active) {
+      results.resultQuery = '';
+      results.unavailable = true;
       results.textContent = '';
       unavailableSource(results);
     } else if (v.query) {
+      results.unavailable = false;
       if (results.resultQuery !== v.query) {
         results.textContent = '';
         append(results, 'h2', 'section-head', '搜索结果');
         results.resultQuery = v.query;
       }
       listContent(results, v);
+    } else if (results.unavailable || results.resultQuery) {
+      results.unavailable = false;
+      results.resultQuery = '';
+      results.textContent = '';
     }
   }
 
   function renderFolder(v) {
-    var body = append(screen, 'div', 'page');
+    var body = append(panes.stage, 'div', 'page');
     var head = row(body, 'section-head folder-head');
     append(head, 'h1', 'page-title single-line', nameOf(v.item));
     button(head, 'folder-back', '返回', 'pill chip', back);
@@ -1232,7 +1316,7 @@
   function setMoreFeedback(v, message) {
     v.feedback = message;
     if (view !== v) return;
-    var feedback = screen.querySelector('.more-feedback');
+    var feedback = panes.more.querySelector('.more-feedback');
     if (feedback) feedback.textContent = message;
   }
 
@@ -1251,28 +1335,41 @@
   }
 
   function renderMore(v) {
-    var body = append(screen, 'div', 'page');
-    append(body, 'h1', 'page-title', '更多');
-    featureGroups.forEach(function (group) {
-      var section = append(body, 'section', 'more-section');
-      append(section, 'h2', '', group.label);
-      var cards = row(section, 'feature-grid');
-      group.items.forEach(function (feature) {
-        var tile = button(cards, 'feature:' + feature.id, '', 'feature-tile', function () { openFeature(v, feature); });
-        var icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        icon.setAttribute('viewBox', '0 0 24 24');
-        icon.setAttribute('aria-hidden', 'true');
-        var path = document.createElementNS(icon.namespaceURI, 'path');
-        path.setAttribute('d', feature.icon);
-        icon.appendChild(path);
-        tile.appendChild(icon);
-        append(tile, 'span', 'feature-label', feature.label);
-        if (feature.id === 'settings' && sources.status === 'ready' && sources.active) {
-          append(tile, 'span', 'feature-description single-line', '片单 · ' + sourceName(sources.active));
-        }
+    var pane = panes.more;
+    var body = pane.querySelector('.page');
+    if (!body) {
+      body = append(pane, 'div', 'page');
+      append(body, 'h1', 'page-title', '更多');
+      featureGroups.forEach(function (group) {
+        var section = append(body, 'section', 'more-section');
+        append(section, 'h2', '', group.label);
+        var cards = row(section, 'feature-grid');
+        group.items.forEach(function (feature) {
+          var tile = button(cards, 'feature:' + feature.id, '', 'feature-tile', function () { openFeature(v, feature); });
+          var icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          icon.setAttribute('viewBox', '0 0 24 24');
+          icon.setAttribute('aria-hidden', 'true');
+          var path = document.createElementNS(icon.namespaceURI, 'path');
+          path.setAttribute('d', feature.icon);
+          icon.appendChild(path);
+          tile.appendChild(icon);
+          append(tile, 'span', 'feature-label', feature.label);
+          if (feature.id === 'settings') {
+            var desc = append(tile, 'span', 'feature-description single-line', '');
+            desc.hidden = true;
+            body.settingsDesc = desc;
+          }
+        });
       });
-    });
-    append(body, 'p', 'notice-inline more-feedback', v.feedback || '').setAttribute('role', 'status');
+      body.feedback = append(body, 'p', 'notice-inline more-feedback', '');
+      body.feedback.setAttribute('role', 'status');
+    }
+    var sourceDesc = sources.status === 'ready' && sources.active ? '片单 · ' + sourceName(sources.active) : '';
+    if (body.settingsDesc) {
+      text(body.settingsDesc, sourceDesc);
+      body.settingsDesc.hidden = !sourceDesc;
+    }
+    if (body.feedback) text(body.feedback, v.feedback || '');
   }
 
   var settingsSections = { sources: '片单与播放源', accounts: '网盘账号', appearance: '外观与主题色', advanced: '版本、缓存与高级设置' };
@@ -1310,7 +1407,7 @@
         if (drawerFocused && drawerBadge.hidden) moveFocus(focusMap().nodes[0]);
       }
       if (!modal && wasFocused && updateBadge.hidden) restoreFocus(view);
-      var version = screen.querySelector('.installed-version');
+      var version = panes.stage.querySelector('.installed-version');
       if (version) text(version, installedLabel());
       if (release.state === 'checking' && !document.hidden) updateTimer = setTimeout(function () { syncRelease(false); }, 800);
     });
@@ -1450,18 +1547,27 @@
   }
 
   function renderSettings(v) {
+    var root = panes.stage;
     var section = v.section;
-    var layout = append(screen, 'div', 'category-layout settings-layout');
-    var rail = scrolling(append(layout, 'aside', 'category-rail'), 'settings-rail', 'y');
-    append(rail, 'h1', 'settings-title', '设置中心');
-    Object.keys(settingsSections).forEach(function (key) {
-      selectMark(button(rail, 'settings:' + key, settingsSections[key], 'group', function () {
-        if (v.section === key) return;
-        v.section = key; v.confirmCache = false; pane.scrollTop = 0; show('settings:' + key);
-        window.TVProUI.reveal(screen.querySelector('.settings-content'));
-      }), key === section);
-    });
-    var pane = scrolling(append(layout, 'section', 'settings-content'), 'settings-content', 'y');
+    var layout = root.querySelector('.settings-layout');
+    if (!layout) {
+      layout = append(root, 'div', 'category-layout settings-layout');
+      var rail = scrolling(append(layout, 'aside', 'category-rail'), 'settings-rail', 'y');
+      append(rail, 'h1', 'settings-title', '设置中心');
+      layout.sectionButtons = Object.keys(settingsSections).map(function (key) {
+        var b = button(rail, 'settings:' + key, settingsSections[key], 'group', function () {
+          if (v.section === key) return;
+          v.section = key; v.confirmCache = false; layout.pane.scrollTop = 0; show('settings:' + key);
+          window.TVProUI.reveal(layout.pane);
+        });
+        b.sectionKey = key;
+        return b;
+      });
+      layout.pane = scrolling(append(layout, 'section', 'settings-content'), 'settings-content', 'y');
+    }
+    layout.sectionButtons.forEach(function (b) { selectMark(b, b.sectionKey === section); });
+    var pane = layout.pane;
+    pane.textContent = '';
     append(pane, 'h2', 'page-title', settingsSections[section]);
     var actions, group;
     if (section === 'sources') {
@@ -1487,7 +1593,7 @@
       busy(append(cacheGroup, 'p', 'quiet settings-note', v.cacheError || (v.cacheBytes == null ? '正在读取缓存大小…' : '已占用 ' + formatBytes(v.cacheBytes))), v.cacheStatus === 'loading');
       actions = row(cacheGroup, 'actions');
       button(actions, 'cache-clear', v.clearing ? '正在清理…' : '清理缓存', 'chip', function () {
-        if (!v.clearing) { v.confirmCache = true; show('cache-cancel'); window.TVProUI.reveal(screen.querySelector('.settings-content .state')); }
+        if (!v.clearing) { v.confirmCache = true; show('cache-cancel'); window.TVProUI.reveal(pane.querySelector('.state')); }
       }).setAttribute('aria-disabled', String(!!v.clearing));
       if (v.cacheError) button(actions, 'cache-retry', '重新读取', 'chip', function () { readCache(v); show(); });
       if (v.confirmCache) {
@@ -1522,7 +1628,7 @@
   }
 
   function renderLibrary(v) {
-    var body = append(screen, 'section', 'page');
+    var body = append(panes.stage, 'section', 'page');
     var head = row(body, 'section-head');
     append(head, 'h1', 'page-title', libraryTitles[v.section]);
     button(head, 'library-back', '返回', 'pill', back);
@@ -1538,6 +1644,7 @@
     });
     if (v.section !== 'following') {
       button(tabs, 'library-manage', v.section === 'history' ? '管理历史' : '管理收藏', 'chip', function () {
+        if (libraryTabs[v.section]) libraryTabs[v.section].dirty = true;
         openNative('openFeature', { feature: v.section }, function (error) { if (error) toast(error); });
       });
     }
@@ -1566,7 +1673,7 @@
 
   function renderTool(v) {
     var cast = v.kind === 'cast';
-    var body = append(screen, 'section', 'page tool-page');
+    var body = append(panes.stage, 'section', 'page tool-page');
     append(body, 'h1', 'page-title', cast ? '接收投屏' : '本地文件');
     var box = stateBlock(body, cast ? v.device || (v.error ? '接收器暂时不可用' : '正在启动接收器…') : '浏览电视上的媒体',
       cast ? v.error || '手机或电脑与电视连接同一局域网，从 DLNA 投屏设备列表选择这台电视。' :
@@ -1583,6 +1690,7 @@
     if (!run) return;
     detailRun = null;
     clearTimeout(run.timer);
+    clearTimeout(run.deferTimer);
     if (run.v.discovery === run) run.v.discovery = null;
     if (run.id) request('detailStop', { searchId: run.id }, function () {});
   }
@@ -1591,6 +1699,7 @@
     stopDiscovery();
     v.pendingLine = '';
     var run = detailRun = v.discovery = { v: v, id: '', cursor: 0, total: 0, completed: 0, failed: 0,
+      deferred: 0, fullScan: false, expanding: false,
       lines: new Map(), done: false, polling: false, error: '' };
     var item = v.item;
     request('detailStart', { origin: v.origin, site: str(item.site), id: str(item.id), title: nameOf(item),
@@ -1607,7 +1716,7 @@
       }
       run.id = id;
       acceptDiscovery(run, data);
-      if (view === v && run.lines.size) renderDiscovery(v);
+      if (view === v && (run.lines.size || run.deferred || run.done)) renderDiscovery(v);
       if (!run.done) pollDiscovery(run);
     });
   }
@@ -1617,10 +1726,61 @@
     run.total = Number(data.total) || 0;
     run.completed = Number(data.completed) || 0;
     run.failed = Number(data.failed) || 0;
-    run.done = !!data.done;
+    run.deferred = Number(data.deferred) || 0;
+    run.fullScan = !!data.fullScan;
+    run.done = !!data.done && !run.expanding;
     array(data.lines).forEach(function (line) {
       if (line && str(line.id)) run.lines.set(str(line.id), line);
     });
+  }
+
+  function expandDiscovery(v) {
+    if (!v.discovery || !v.discovery.id || !v.discovery.deferred || v.discovery.expanding) return;
+    var run = v.discovery;
+    run.expanding = true;
+    run.done = false;
+    updateLineProgress(v);
+    request('detailExpand', { searchId: run.id }, function (data, error) {
+      if (detailRun !== run) return;
+      run.expanding = false;
+      if (error) { toast(error); renderDiscovery(v); return; }
+      run.deferred = Number(data.deferred) || 0;
+      run.total = Number(data.total) || run.total;
+      run.completed = Number(data.completed) || run.completed;
+      run.done = !!data.done;
+      run.fullScan = true;
+      renderDiscovery(v);
+      if (!run.done) pollDiscovery(run);
+    });
+  }
+
+  function updateExpandButton(v, count) {
+    var btn = v.ui && v.ui.expand;
+    if (!btn) return;
+    var hasDeferred = !!(v.discovery && v.discovery.deferred > 0);
+    visibleWhen(btn, count > 0 || hasDeferred || v.expanded);
+    text(btn, v.expanded ? '收起线路' :
+      hasDeferred ? ('全部线路（已载入 ' + count + ' · 点击加载全部）') : ('全部线路（' + count + '）'));
+  }
+
+  function scheduleDiscoveryRender(v, run) {
+    if (view !== v || v.discovery !== run) return;
+    var elapsed = performance.now() - lastInputAt;
+    if (elapsed < 300 && ready(v.line) && v.ui && v.ui.lines.children.length > 0 && !v.expanded && !v.seekLineFocus) {
+      updateLineProgress(v);
+      updateExpandButton(v, Math.max(run.lines.size, v.localLines.length));
+      clearTimeout(run.deferTimer);
+      var wait = Math.max(40, Math.ceil(300 - elapsed));
+      run.deferTimer = setTimeout(function () {
+        run.deferTimer = null;
+        if (detailRun !== run || view !== v) return;
+        scheduleDiscoveryRender(v, run);
+      }, wait);
+      return;
+    }
+    clearTimeout(run.deferTimer);
+    run.deferTimer = null;
+    renderDiscovery(v);
   }
 
   function pollDiscovery(run) {
@@ -1640,12 +1800,24 @@
         again = again || data.moreRows;
         if (again) run.done = false;
       }
-      if (view === run.v) {
+      if (view === run.v && view.kind === 'detail' && view.discovery === run) {
         var ui = run.v.ui;
-        if (ui && ui.lineSummary && !error && !run.done && !array(data.lines).length) updateLineProgress(run.v, ui.lineSummary);
-        else renderDiscovery(run.v);
+        var incoming = array(data && data.lines);
+        var hasVisibleChange = incoming.some(function (line) {
+          if (!line) return false;
+          var st = str(line.status);
+          if (st === 'ready' || st === 'login' || st === 'folder' || st === 'candidate') return true;
+          return !!(ui && ui.lines && ui.lines.nodes && ui.lines.nodes.has(str(line.id)));
+        });
+        if (ui && !hasVisibleChange && !view.expanded && !(data && data.done) && !run.error) {
+          updateLineProgress(view);
+          updateExpandButton(view, Math.max(run.lines.size, view.localLines.length));
+        } else {
+          scheduleDiscoveryRender(run.v, run);
+        }
       }
-      if (again || (!error && !run.done)) run.timer = setTimeout(function () { pollDiscovery(run); }, again ? 0 : 1500);
+      var delay = again ? (data && data.moreRows ? 90 : 140) : 1500;
+      if (again || (!error && !run.done)) run.timer = setTimeout(function () { pollDiscovery(run); }, delay);
     });
   }
 
@@ -1752,8 +1924,9 @@
   }
 
   function lineEvidence(line, ep) {
+    var measured = str(line.verifiedQuality);
     var cached = lineQualities.get(line);
-    if (cached && cached.episode === ep) return cached;
+    if (cached && cached.episode === ep && cached.measured === measured) return cached;
     var site = str(line.siteName).toLowerCase(), source = str(line.sourceName).toLowerCase();
     var ownName = [line.name, line.flag].map(function (s) { return str(s).toLowerCase(); })
       .filter(function (s) { return s && s !== site && s !== source; });
@@ -1762,9 +1935,14 @@
     var episodeClaim = ep ? info([ep.claimedResolution, ep.claimedFormat]) : '';
     var own = qualityMarks(episodeClaim ? info([ep.claimedResolution || line.claimedResolution, ep.claimedFormat || line.claimedFormat]) : claim);
     var hint = textValue(line.siteHint) || qualityMarks(str(line.siteName)).join(' · ');
-    var measured = str(line.verifiedQuality);
-    var pixels = measured.match(/(\d{3,5})\s*p\b/i);
-    var evidence = { episode: ep, measured: measured, pixels: pixels ? Number(pixels[1]) : /4k/i.test(measured) ? 2160 : 0,
+    var pixelMatch = measured.match(/(\d{3,5})\s*p\b/i);
+    var parsedPixels = pixelMatch ? Number(pixelMatch[1]) : 0;
+    var pixels = /4k/i.test(measured) ? Math.max(2160, parsedPixels) : parsedPixels;
+    var verified4k = pixels >= 2160;
+    var verifiedNon4k = pixels > 0 && pixels < 2160;
+    var rankTier = verified4k ? 2 : pixels === 0 ? 1 : 0;
+    var evidence = { episode: ep, measured: measured, pixels: pixels,
+      verified4k: verified4k, verifiedNon4k: verifiedNon4k, rankTier: rankTier,
       claim: claim, episodeClaim: episodeClaim,
       quality: own.indexOf('4K') >= 0 ? 3 : own.indexOf('原画') >= 0 ? 2 : own.indexOf('蓝光') >= 0 ? 1 : 0, hint: hint };
     lineQualities.set(line, evidence);
@@ -1789,7 +1967,8 @@
       var priority = ready(line) ? (matched ? 0 : 1) : line.status === 'login' || line.status === 'folder' ? 2 : line.action === 'activate' ? 3 : 4;
       return { line: line, priority: priority, evidence: evidence, index: index };
     }).sort(function (a, b) {
-      return a.priority - b.priority || b.evidence.pixels - a.evidence.pixels || b.evidence.quality - a.evidence.quality ||
+      return a.priority - b.priority || b.evidence.rankTier - a.evidence.rankTier ||
+        b.evidence.pixels - a.evidence.pixels || b.evidence.quality - a.evidence.quality ||
         Number(!!b.evidence.hint) - Number(!!a.evidence.hint) || a.index - b.index;
     }).map(function (entry) { return entry.line; });
   }
@@ -1810,6 +1989,9 @@
         l.site === v.folderTarget.site && l.source === v.folderTarget.source; });
       if (file) { v.folderTarget = null; v.userSelected = true; selectEpisode(v, file, file.episodes[0]); return; }
     }
+    var activeEl = document.activeElement;
+    var locked = ready(current) && (v.userSelected || v.interacted ||
+      (v.ui && (v.ui.epSection.contains(activeEl) || v.ui.lines.contains(activeEl))));
     if (current) {
       var updated = lines.find(function (l) { return ready(l) && (l.id === current.id || sameLocalLine(v, current, l)); });
       if (updated) {
@@ -1823,7 +2005,14 @@
             if (played) v.playedEpisode = { key: str(played.key), name: str(played.name) };
           }
         }
-        if (v.userSelected && !v.resumingItem) return;
+        var refutedAuto = !v.userSelected && lineEvidence(updated, matchedEpisode(v, updated)).verifiedNon4k &&
+          !(v.ui && v.ui.epSection.contains(activeEl)) &&
+          lines.some(function (l) {
+            return ready(l) && !lineEvidence(l, matchedEpisode(v, l)).verifiedNon4k &&
+              (!v.episodeKey || !!aligned(l, v.episodeKey, v.episodeName));
+          });
+        if (locked && !v.resumingItem && !refutedAuto) return;
+        if (refutedAuto) locked = false;
       } else v.line = null;
     }
     var first = lines.find(ready);
@@ -1850,11 +2039,15 @@
         return;
       }
     }
-    if (!first || (v.line && v.userSelected)) return;
+    if (!first || (v.line && locked)) return;
     if (v.data && record.lastEpisodeKey && sources.enabled.indexOf(v.origin) >= 0 && !v.episodeKey) {
       var target = routeIndex(v.data);
       var local = v.localLines.find(function (l) { return l.localIndex === target; });
-      if (local) first = lines.find(function (l) { return ready(l) && (l.id === local.id || sameLocalLine(v, local, l)); }) || first;
+      if (local) {
+        var matchedLocal = lines.find(function (l) { return ready(l) && (l.id === local.id || sameLocalLine(v, local, l)); });
+        if (matchedLocal && (!lineEvidence(matchedLocal, matchedEpisode(v, matchedLocal)).verifiedNon4k ||
+          lineEvidence(first, matchedEpisode(v, first)).verifiedNon4k)) first = matchedLocal;
+      }
     }
     if (v.line !== first) {
       var same = v.episodeKey && aligned(first, v.episodeKey, v.episodeName);
@@ -2069,7 +2262,7 @@
       grid.addEventListener('focusout', function (event) {
         if (!grid.pinnedOrder || grid.contains(event.relatedTarget)) return;
         setTimeout(function () {
-          if (view === v && !modal && !v.review && !v.loginPrompt && !grid.contains(document.activeElement) && screen.contains(grid)) {
+          if (view === v && !modal && !v.review && !v.loginPrompt && !grid.contains(document.activeElement) && panes.stage.contains(grid)) {
             renderLines(v, linesFor(v));
           }
         }, 0);
@@ -2143,13 +2336,16 @@
       login: function (l) { return l.status === 'login' || l.status === 'folder'; },
       pending: function (l) { return l.status === 'candidate'; },
       failed: function (l) { return l.status === 'timeout' || l.status === 'unavailable'; } };
-    lineGrid(v, ui.lines, all, 4, 'line:');
+    var recommended = all.filter(function (l) { return !lineEvidence(l, matchedEpisode(v, l)).verifiedNon4k; });
+    if ((!recommended.length || (all.some(ready) && !recommended.some(function (l) {
+      return ready(l) || l.status === 'login' || l.status === 'folder' || l.action === 'activate';
+    }))) && all.length) recommended = all;
+    lineGrid(v, ui.lines, recommended, 4, 'line:');
     visibleWhen(ui.full, v.expanded);
     var filtered = v.expanded ? all.filter(filters[v.lineFilter]) : [];
     if (v.expanded) lineGrid(v, ui.fullLines, filtered, v.visibleLines, 'all-line:');
     Array.prototype.forEach.call(ui.filters.children, function (node) { selectMark(node, node.filter === v.lineFilter); });
-    visibleWhen(ui.expand, all.length > 0 || v.expanded);
-    text(ui.expand, v.expanded ? '收起线路' : '全部线路（' + all.length + '）');
+    updateExpandButton(v, all.length);
     visibleWhen(ui.noLines, v.expanded && !filtered.length);
     visibleWhen(ui.nextLines, v.expanded && filtered.length > v.visibleLines);
   }
@@ -2171,8 +2367,14 @@
     var pageIndex = v.range == null ? Math.floor(Math.max(0, eps.indexOf(selected)) / size) : v.range;
     text(ui.epTitle, selected ? '已选 ' + (selected.name || '正片') : '请选择剧集');
     if (ui.episodeSource !== eps || ui.pageIndex !== pageIndex) {
-      ui.epChoices.textContent = '';
-      if (ui.episodeSource !== eps) {
+      var pageEps = eps.slice(pageIndex * size, (pageIndex + 1) * size);
+      var sameSlice = ui.pageIndex === pageIndex && ui.epChoices.children.length === pageEps.length &&
+        pageEps.every(function (ep, i) {
+          var child = ui.epChoices.children[i];
+          var label = ep.name || ('第 ' + (i + 1 + pageIndex * size) + ' 项');
+          return child && child.getAttribute('data-key') === 'episode:' + str(ep.key) && child.textContent === label;
+        });
+      if (ui.episodeCount !== eps.length) {
         ui.epRanges.textContent = '';
         if (eps.length > size) {
           for (var start = 0; start < eps.length; start += size) {
@@ -2184,18 +2386,25 @@
             })(start / size);
           }
         }
+        ui.episodeCount = eps.length;
+        focusIndex = null;
       }
       ui.episodeSource = eps;
       ui.pageIndex = pageIndex;
-      eps.slice(pageIndex * size, (pageIndex + 1) * size).forEach(function (ep, i) {
-        var node = button(ui.epChoices, 'episode:' + str(ep.key), ep.name || ('第 ' + (i + 1 + pageIndex * size) + ' 项'), 'chip single-line', function () {
-          v.userSelected = true;
-          selectEpisode(v, line, ep);
-          playSelection(v, true);
+      if (sameSlice) {
+        pageEps.forEach(function (ep, i) { ui.epChoices.children[i].ep = ep; });
+      } else {
+        ui.epChoices.textContent = '';
+        pageEps.forEach(function (ep, i) {
+          var node = button(ui.epChoices, 'episode:' + str(ep.key), ep.name || ('第 ' + (i + 1 + pageIndex * size) + ' 项'), 'chip single-line', function () {
+            v.userSelected = true;
+            selectEpisode(v, v.line, node.ep);
+            playSelection(v, true);
+          });
+          node.ep = ep;
         });
-        node.ep = ep;
-      });
-      focusIndex = null;
+        focusIndex = null;
+      }
     }
     Array.prototype.forEach.call(ui.epRanges.children, function (node, i) { selectMark(node, i === pageIndex); });
     visibleWhen(ui.epRanges, eps.length > size);
@@ -2203,11 +2412,14 @@
   }
 
   function updateLineProgress(v, summary) {
+    summary = summary || (v.ui && v.ui.lineSummary) || { ready: 0, actionable: false, failed: false };
     var run = v.discovery, count = summary.ready;
     var message;
     if (run && run.error) message = run.error;
     else if (!run || !run.done) message = (count ? '已找到 ' + count + ' 条可播放线路 · ' : '') +
-      (run && run.total ? '已查 ' + run.completed + '/' + run.total + ' 个站点' : '正在查找播放线路…');
+      (run && run.expanding ? '正在加载其余站点…' :
+        run && run.total ? '已查 ' + run.completed + '/' + run.total + ' 个站点' : '正在查找播放线路…');
+    else if (count && run.deferred > 0) message = '已精选 ' + count + ' 条可播放线路 · 展开「全部线路」可加载其余 ' + run.deferred + ' 个站点';
     else if (count) message = '已找到 ' + count + ' 条可播放线路';
     else if (summary.actionable) message = '选择下方来源继续查看。';
     else if (run.failed || summary.failed) message = '部分来源未响应，可选择对应站点重试。';
@@ -2222,6 +2434,11 @@
     if (view !== v || !v.ui) return;
     var ui = v.ui;
     var run = v.discovery;
+    if (run && run.deferTimer) {
+      clearTimeout(run.deferTimer);
+      run.deferTimer = null;
+    }
+    if (v.expanded && run && run.deferred > 0 && !run.expanding && !run.error) expandDiscovery(v);
     var oldFocus = document.activeElement;
     var oldKey = oldFocus && oldFocus.getAttribute('data-key');
     var oldEpisode = v.episodeKey, oldName = v.episodeName;
@@ -2321,9 +2538,10 @@
   }
 
   function renderDetail(v) {
-    if (!v.ui || !screen.contains(v.ui.section)) {
+    var root = panes.stage;
+    if (!v.ui || !root.contains(v.ui.section)) {
       var ui = v.ui = {};
-      var section = ui.section = append(screen, 'article', 'detail');
+      var section = ui.section = append(root, 'article', 'detail');
       ui.intro = append(section, 'div', 'detail-intro');
       var topBar = row(ui.intro, 'detail-top-bar');
       ui.back = button(topBar, 'detail-back', '', 'pill glass-back', back);
@@ -2360,7 +2578,7 @@
         v.keepPending = true;
         request('keep', { origin: v.origin, site: str(v.item.site), id: str(v.item.id), kept: !v.data.kept }, function (data, error) {
           v.keepPending = false;
-          if (!error && v.data) { v.data.kept = !!data.kept; updateDetailHead(v); }
+          if (!error && v.data) { v.data.kept = !!data.kept; libraryTabs.keep.dirty = true; updateDetailHead(v); }
           if (view === v) toast(error || (data.kept ? '已收藏' : '已取消收藏'));
         });
       });
@@ -2384,7 +2602,9 @@
       ui.lines = row(pane, 'line-grid');
       var tools = row(pane, 'actions');
       ui.expand = button(tools, 'detail-expand', '全部线路', 'chip', function () {
-        v.expanded = !v.expanded; v.lineFilter = 'all'; v.visibleLines = 24; renderDiscovery(v);
+        v.expanded = !v.expanded; v.lineFilter = 'all'; v.visibleLines = 24;
+        if (v.expanded && v.discovery && v.discovery.deferred > 0) expandDiscovery(v);
+        renderDiscovery(v);
         if (v.expanded) window.TVProUI.reveal(ui.full);
       });
       ui.full = append(pane, 'div', 'all-lines');
@@ -2440,9 +2660,16 @@
     return nodes.find(function (node) { return node.getAttribute(attr) === value; });
   }
 
+  function surfaceKeyed() {
+    var list = [];
+    if (!topbar.hidden) list = list.concat(keyed(topbar));
+    if (!updateBadge.hidden && !updateBadge.disabled) list.push(updateBadge);
+    return list.concat(keyed(paneFor(view)));
+  }
+
   function focusMap() {
     if (focusIndex) return focusIndex;
-    var nodes = keyed(modal ? overlay : surface);
+    var nodes = modal ? keyed(overlay) : surfaceKeyed();
     var map = focusIndex = { nodes: nodes, keys: new Map(), indices: new Map(), cells: new Map(),
       rows: [], groups: [], activeGroup: null, groupIndices: new Map(),
       navs: [], navIndices: new Map(), activeNav: null, updateBadge: null };
@@ -2485,30 +2712,36 @@
   function focusKeyNode(key) { return key && focusMap().keys.get(key); }
   function focusKey(key) { moveFocus(focusKeyNode(key)); }
 
+  function saveContentFocus(v, node) {
+    if (!v || modal || !node || !node.hasAttribute('data-key')) return;
+    var activePane = paneFor(v);
+    if (!activePane.contains(node) || topbar.contains(node) || node === updateBadge) return;
+    var zone = node.getAttribute('data-zone');
+    var siblings = zone && node.parentNode ? Array.prototype.indexOf.call(node.parentNode.children, node) : -1;
+    v.focus = { key: node.getAttribute('data-key'), item: node.getAttribute('data-item'),
+      zone: zone, index: siblings };
+  }
+
   function remember(v) {
     if (painted !== v) return;
-    var original = document.activeElement;
-    if (!modal && surface.contains(original) && original.hasAttribute('data-key')) {
-      var zone = original.getAttribute('data-zone');
-      var siblings = zone ? Array.prototype.indexOf.call(original.parentNode.children, original) : -1;
-      v.focus = { key: original.getAttribute('data-key'), item: original.getAttribute('data-item'),
-        zone: zone, index: siblings };
-    }
+    var activePane = paneFor(v);
+    saveContentFocus(v, document.activeElement);
     v.scroll.screen = [screen.scrollLeft, screen.scrollTop];
-    Array.prototype.forEach.call(screen.querySelectorAll('[data-scroll]'), function (node) {
+    Array.prototype.forEach.call(activePane.querySelectorAll('[data-scroll]'), function (node) {
       v.scroll[node.getAttribute('data-scroll')] = [node.scrollLeft, node.scrollTop];
     });
   }
 
   function restoreScroll(v) {
     var remembered = v.scroll;
+    var activePane = paneFor(v);
     function restore(node) {
       var pos = remembered[node.getAttribute('data-scroll')] || [0, 0];
-      node.scrollLeft = pos[0];
-      node.scrollTop = pos[1];
+      if (node.scrollLeft !== pos[0]) node.scrollLeft = pos[0];
+      if (node.scrollTop !== pos[1]) node.scrollTop = pos[1];
     }
     restore(screen);
-    Array.prototype.forEach.call(screen.querySelectorAll('[data-scroll]'), restore);
+    Array.prototype.forEach.call(activePane.querySelectorAll('[data-scroll]'), restore);
   }
 
   function isHomeAnchor(node) {
@@ -2516,25 +2749,55 @@
   }
 
   function homeTop() {
-    screen.scrollTop = 0;
-    document.body.classList.remove('scrolled');
+    if (screen.scrollTop !== 0) screen.scrollTop = 0;
+  }
+
+  function ensureVisible(node) {
+    var container = node.closest('[data-scroll]') || screen;
+    var rect = node.getBoundingClientRect();
+    if (!rect.width && !rect.height) return;
+    var axis = container.getAttribute('data-axis');
+    var cRect = container.getBoundingClientRect();
+    if (axis === 'x') {
+      var padX = Math.min(20, Math.max(0, (cRect.width - rect.width) / 2));
+      if (rect.left < cRect.left + padX) {
+        container.scrollLeft -= (cRect.left + padX - rect.left);
+      } else if (rect.right > cRect.right - padX) {
+        container.scrollLeft += (rect.right - (cRect.right - padX));
+      }
+      var parentScroll = container.parentElement && container.parentElement.closest('[data-scroll]');
+      if (!parentScroll) return;
+      container = parentScroll;
+      cRect = container.getBoundingClientRect();
+    }
+    var padY = Math.min(20, Math.max(0, (cRect.height - rect.height) / 2));
+    if (rect.top < cRect.top + padY) {
+      container.scrollTop -= (cRect.top + padY - rect.top);
+    } else if (rect.bottom > cRect.bottom - padY) {
+      container.scrollTop += (rect.bottom - (cRect.bottom - padY));
+    }
   }
 
   function moveFocus(node, restorePosition) {
     if (!node) return;
-    if (document.activeElement !== node) {
+    var changed = document.activeElement !== node;
+    if (changed) {
       try { node.focus({ preventScroll: true }); } catch (e) { node.focus(); }
     }
-    if (isHomeAnchor(node)) homeTop();
-    else if (!restorePosition && !topbar.contains(node)) {
-      node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (isHomeAnchor(node)) {
+      if (!changed) homeTop();
+    } else if (!restorePosition && !topbar.contains(node)) {
+      ensureVisible(node);
     }
   }
 
   function restoreFocus(v, wanted, restorePosition) {
     var nodes = focusMap().nodes;
     var saved = v.focus || {};
-    var target = focusKeyNode(wanted) || focusKeyNode(saved.key) || byAttr(nodes, 'data-item', saved.item);
+    var wantedNode = focusKeyNode(wanted);
+    var savedNode = focusKeyNode(saved.key);
+    if (savedNode && (topbar.contains(savedNode) || savedNode === updateBadge)) savedNode = null;
+    var target = wantedNode || savedNode || byAttr(nodes, 'data-item', saved.item);
     if (!target && saved.zone) {
       var same = nodes.filter(function (n) { return n.getAttribute('data-zone') === saved.zone; });
       target = same[Math.min(Math.max(0, saved.index), same.length - 1)];
@@ -2549,12 +2812,15 @@
         library: ['library:' + v.section, 'library-back'],
         cast: ['tool-back'], files: ['open-files', 'tool-back'],
         folder: ['folder-back', 'choose-source', 'nav-search'],
-        category: [v.group ? 'group:' + str(v.group.id) : '', 'retry-home', 'choose-source', 'nav-category']
+        category: [v.group ? 'group:' + str(v.group.id) : '', home.groups[0] ? 'group:' + str(home.groups[0].id) : '', 'retry-home', 'choose-source', 'nav-category']
       };
       var keys = defaults[v.kind];
       for (var i = 0; !target && i < keys.length; i++) target = byAttr(nodes, 'data-key', keys[i]);
     }
-    moveFocus(target || nodes[0], !!restorePosition && !!target && target.getAttribute('data-key') === saved.key);
+    var finalTarget = target || nodes[0];
+    topbarFallbackView = !wantedNode && !!finalTarget && topbar.contains(finalTarget) &&
+      (v.kind === 'home' || v.kind === 'category') ? v : null;
+    moveFocus(finalTarget, !!restorePosition && !!savedNode && finalTarget === savedNode);
   }
 
   function show(preferred) {
@@ -2564,8 +2830,16 @@
     prepare(v);
     demand(v);
     var oldFocus = document.activeElement;
-    var stable = same && ['home','detail','category','search'].indexOf(v.kind) >= 0;
-    if (!stable) screen.textContent = '';
+    var activePane = paneFor(v);
+    var stable = same && ['detail', 'settings'].indexOf(v.kind) >= 0;
+    Object.keys(panes).forEach(function (name) {
+      panes[name].hidden = panes[name] !== activePane;
+    });
+    if (activePane === panes.stage) {
+      if (!stable) panes.stage.textContent = '';
+    } else if (panes.stage.firstChild) {
+      panes.stage.textContent = '';
+    }
     topbar.hidden = v.kind === 'detail';
     document.body.className = v.kind;
     var tab = v.kind === 'folder' ? 'search' :
@@ -2586,10 +2860,15 @@
     else renderDetail(v);
     painted = v;
     focusIndex = null;
-    if (!stable) restoreScroll(v);
-    if (!modal && (preferred || !same || !surface.contains(oldFocus) || oldFocus.closest('[hidden]'))) restoreFocus(v, preferred, !preferred);
-    updateHeader();
-    if (!same) window.TVProUI.reveal(screen);
+    if (activePane === panes.stage ? !stable : !same) restoreScroll(v);
+    var recoverFallback = !modal && topbarFallbackView === v && topbar.contains(oldFocus) &&
+      ((v.kind === 'home' && keyed(activePane).length > 0) ||
+       (v.kind === 'category' && ((v.group && !!focusKeyNode('group:' + str(v.group.id))) ||
+         !!focusKeyNode('retry-home') || !!focusKeyNode('retry-sources') || !!focusKeyNode('choose-source'))));
+    if (!modal && (preferred || !same || recoverFallback || !surface.contains(oldFocus) || oldFocus.closest('[hidden]'))) {
+      restoreFocus(v, preferred, !preferred && !recoverFallback);
+    }
+    if (!same && !topLevelTabs[v.kind]) window.TVProUI.reveal(screen);
     if (!autoChecked && (heroResume.record || home.status === 'ready' || home.status === 'error' ||
       sources.status === 'error' || sources.status === 'ready' && (!sources.active || v.kind !== 'home'))) {
       autoChecked = true;
@@ -2632,6 +2911,7 @@
       return;
     }
     if (id === 'keep' || id === 'history') {
+      var target = libraryTabs[id];
       if (view.kind === 'library' && view.section === id) {
         screen.scrollTop = 0;
         restoreFocus(view);
@@ -2642,8 +2922,18 @@
       remember(view);
       if (view.kind === 'search') cancelSuggestions(view);
       stack = [tabs.home];
-      view = page('library');
-      view.section = id;
+      if (target.section !== id) {
+        target.section = id;
+        target.status = 'idle';
+        target.items = [];
+        target.error = '';
+        target.focus = null;
+        target.scroll = Object.create(null);
+      } else if (target.dirty) {
+        target.dirty = false;
+        target.status = 'idle';
+      }
+      view = target;
       show();
       return;
     }
@@ -2692,18 +2982,11 @@
     owner.pendingLogin = null;
   }
 
-  function updateHeader() {
-    if (view.kind === 'home') {
-      document.body.classList.toggle('has-hero', !!screen.querySelector('.hero'));
-      document.body.classList.toggle('scrolled', screen.scrollTop > window.innerWidth * .18);
-    }
-  }
-  screen.addEventListener('scroll', updateHeader);
-
   function openDrawer(mode) {
     if (modal) return;
+    var triggerKey = surface.contains(document.activeElement) ? document.activeElement.getAttribute('data-key') : '';
     remember(view);
-    modal = { mode: mode === 'playback' ? 'playback' : 'list', name: '', url: '', error: '', returnKey: view.focus && view.focus.key };
+    modal = { mode: mode === 'playback' ? 'playback' : 'list', name: '', url: '', error: '', returnKey: triggerKey || (view.focus && view.focus.key) };
     overlay.hidden = false;
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
@@ -2878,12 +3161,12 @@
     cancelSuggestions(search);
     search.draft = search.query = query;
     search.status = 'idle';
+    var field = panes.search.querySelector('.field');
+    if (field) field.value = query;
     if (modal) closeDrawer();
     if (view !== search) {
       openTab('search');
     } else {
-      var field = screen.querySelector('.field');
-      if (field) field.value = query;
       show('search-submit');
     }
   };
@@ -2895,6 +3178,7 @@
 
   window.GuanyingPlayerReturned = function (change) {
     finishOpening(false);
+    libraryTabs.history.dirty = true;
     if (!change || !valid(change.item)) return;
     var target = { key: str(change.episodeKey), label: str(change.episodeName), exact: change.exactEpisode === true };
     if (modal) closeDrawer();
@@ -2919,6 +3203,7 @@
         refreshAfterLogin(v);
       } else if (playedKey) {
         returningFromPlayer = true;
+        libraryTabs.history.dirty = true;
         if (v.kind === 'detail' && playedKey === itemKey(v.item)) {
           v.resumingItem = !v.userSelected;
           v.returnedLine = v.line && v.lastPlayedLine === v.line.id ? v.line : null;
@@ -3012,8 +3297,12 @@
   document.addEventListener('keydown', function (event) {
     var dir = keyName(event);
     if (!dir || event.isComposing || event.keyCode === 229 || view.composing) return;
+    if (dir === 'up' || dir === 'down' || dir === 'left' || dir === 'right' || dir === 'enter' || dir === 'tab') {
+      lastInputAt = performance.now();
+    }
     initialFocus = false;
     view.interacted = true;
+    topbarFallbackView = null;
     if ((dir === 'up' || dir === 'down' || dir === 'left' || dir === 'right' || dir === 'tab') && !modal) view.seekLineFocus = false;
     var origin = document.activeElement;
     if (dir === 'back') {
@@ -3057,7 +3346,12 @@
     if (next) moveFocus(next);
   });
 
-  document.addEventListener('focusin', function (event) { if (!modal && isHomeAnchor(event.target)) homeTop(); });
+  document.addEventListener('focusin', function (event) {
+    if (!modal) {
+      saveContentFocus(view, event.target);
+      if (isHomeAnchor(event.target)) homeTop();
+    }
+  });
   document.addEventListener('click', function (event) {
     var button = event.target.closest('button');
     var key = button && button.getAttribute('data-key');
@@ -3065,6 +3359,7 @@
     if (!modal) view.seekLineFocus = false;
     initialFocus = false;
     view.interacted = true;
+    topbarFallbackView = null;
     if (event.target.tagName === 'INPUT') event.target.editing = true;
   }, true);
   document.addEventListener('input', function (event) { if (event.target.tagName === 'INPUT') event.target.editing = true; });

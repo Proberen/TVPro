@@ -38,8 +38,8 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -59,6 +59,10 @@ public final class GuanyingCatalog {
         }
     }
     private record Browse(CatalogGroups groups, String items, long fetchedAt) {}
+    private record MemoryPage(String json, long fetchedAt, long generation) {}
+
+    private static final long MEMORY_FRESH_MS = TimeUnit.MINUTES.toMillis(5);
+    private static final long MEMORY_STALE_MS = TimeUnit.MINUTES.toMillis(30);
 
     private static final Provider QIST = new Provider("qist", "qist", "https://cdn.jsdelivr.net/gh/qist/tvbox@master/jsm.json", "非凡");
     // The original URL remains the Room identity for existing history. Requests use the working mirror.
@@ -76,7 +80,12 @@ public final class GuanyingCatalog {
     private static final String LOCAL_QIST = "assets://guanying/qist-lite.json";
     private static final Object CONFIG_LOCK = new Object();
     private static final ReentrantReadWriteLock RUNTIME = new ReentrantReadWriteLock(true);
-    private static final ThreadPoolExecutor LOOKUPS = new ThreadPoolExecutor(0, 8, 30, TimeUnit.SECONDS, new SynchronousQueue<>());
+    private static final ThreadPoolExecutor LOOKUPS = new ThreadPoolExecutor(8, 12, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(32));
+    private static final ThreadPoolExecutor REFRESHER = new ThreadPoolExecutor(1, 3, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(32));
+    static {
+        LOOKUPS.allowCoreThreadTimeOut(true);
+        REFRESHER.allowCoreThreadTimeOut(true);
+    }
     private static final Pattern EPISODIC = Pattern.compile(".*(?:更新至|全|第)\\s*[0-9一二三四五六七八九十百]+\\s*[集话話期].*");
     private static final Pattern EPISODE_NAME = Pattern.compile("(?i)^(?:第?\\s*[0-9一二三四五六七八九十百]+\\s*[集话話期]|(?:ep?\\.?|s[0-9]+e)\\s*[0-9]+|[0-9]{1,3})(?:$|[（( ·].*)");
 
@@ -102,6 +111,7 @@ public final class GuanyingCatalog {
     private final Activity activity;
     private final SharedPreferences prefs;
     private final LruCache<String, String> cards = new LruCache<>(500);
+    private final LruCache<String, MemoryPage> pageMemory = new LruCache<>(48);
     final GuanyingMetadataCache cache;
     private final Set<String> refreshing = new HashSet<>();
     private final GuanyingLineSearch lines = new GuanyingLineSearch();
@@ -474,6 +484,7 @@ public final class GuanyingCatalog {
             next.triedFull = sameSites && previous.triedFull;
             lines.invalidate(0);
             cards.evictAll();
+            pageMemory.evictAll();
             discovery.invalidate();
             directory = loaded = next;
             return true;
@@ -560,9 +571,46 @@ public final class GuanyingCatalog {
         return GuanyingMetadataCache.key(source, cid(source), prefs.getString("publicSite." + source, ""), group, sub, page);
     }
 
+    private Session activeSession(String source) {
+        Session s = directory;
+        if (s != null && s.provider.id().equals(source)) return s;
+        s = loaded;
+        return s != null && s.provider.id().equals(source) ? s : null;
+    }
+
+    private String memoryPageKey(String source, String group, String sub, int page) {
+        Session s = activeSession(source);
+        String siteKey = s != null ? s.home.getKey() : prefs.getString("publicSite." + source, "");
+        if (siteKey.isEmpty()) siteKey = prefs.getString("home." + source, "");
+        return GuanyingMetadataCache.key(source, cid(source), siteKey, group, sub, page);
+    }
+
+    private JSONObject readMemoryPage(String key, String source, String group, String sub, int page, long ticket, boolean allowRefresh) {
+        if (key.isEmpty()) return null;
+        MemoryPage entry = pageMemory.get(key);
+        if (entry == null) return null;
+        long age = System.currentTimeMillis() - entry.fetchedAt();
+        if (entry.generation() != ticket || age < 0 || age > MEMORY_STALE_MS) {
+            pageMemory.remove(key);
+            return null;
+        }
+        try {
+            boolean stale = age > MEMORY_FRESH_MS;
+            JSONObject data = restorePage(new JSONObject(entry.json())).put("stale", stale);
+            if (stale && allowRefresh) refreshPage(key, source, group, sub, page, ticket);
+            return data;
+        } catch (JSONException ignored) {
+            pageMemory.remove(key);
+            return null;
+        }
+    }
+
     public JSONObject home() throws Exception {
         String source = active();
         long ticket = cache.generation();
+        String memKey = memoryPageKey(source, "", "", 0);
+        JSONObject cached = readMemoryPage(memKey, source, "", "", 0, ticket, true);
+        if (cached != null) return cached;
         String key = pageKey(source, "", "", 0);
         JSONObject saved = cache.read(key);
         if (saved != null) {
@@ -589,7 +637,8 @@ public final class GuanyingCatalog {
                 card.put("poster", old.optString("poster"));
             }
             artwork.restore(card);
-            rememberCard(card);
+            String key = cardKey(card.optString("source"), card.optString("site"), card.optString("id"));
+            if (cards.get(key) == null) cards.put(key, card.toString());
         }
         return page;
     }
@@ -634,8 +683,14 @@ public final class GuanyingCatalog {
     }
 
     public JSONObject category(String group, String sub, int page, boolean refresh) throws Exception {
-        String source = active(), key = pageKey(source, group, sub, page);
+        String source = active();
         long ticket = cache.generation();
+        String memKey = memoryPageKey(source, group, sub, page);
+        if (!refresh) {
+            JSONObject cached = readMemoryPage(memKey, source, group, sub, page, ticket, true);
+            if (cached != null) return cached;
+        }
+        String key = pageKey(source, group, sub, page);
         JSONObject saved = cache.read(key);
         if (!refresh && saved != null) {
             if (saved.optBoolean("stale")) refreshPage(key, source, group, sub, page, ticket);
@@ -644,8 +699,11 @@ public final class GuanyingCatalog {
         try {
             return fetchPage(source, group, sub, page, ticket);
         } catch (Exception error) {
-            if (saved == null || !active().equals(source) || !key.equals(pageKey(source, group, sub, page))) throw error;
-            return restorePage(saved).put("stale", true);
+            if (!active().equals(source)) throw error;
+            if (saved != null && key.equals(pageKey(source, group, sub, page))) return restorePage(saved).put("stale", true);
+            JSONObject fallback = readMemoryPage(memKey, source, group, sub, page, ticket, false);
+            if (fallback != null) return fallback.put("stale", true);
+            throw error;
         }
     }
 
@@ -668,9 +726,22 @@ public final class GuanyingCatalog {
             result.put("items", items).put("more", items.length() > 0 && more(data, page)).put("fetchedAt", System.currentTimeMillis());
         }
         current(s);
-        if (publicDirectory(s.provider, s.home))
-            cache.save(GuanyingMetadataCache.key(source, cid(source), s.home.getKey(), group, sub, page), ticket, result);
+        cacheDirectory(s, source, group, sub, page, ticket, result);
         return result;
+    }
+
+    private void cacheDirectory(Session s, String source, String group, String sub, int page, long ticket, JSONObject data) {
+        String cacheKey = GuanyingMetadataCache.key(source, cid(source), s.home.getKey(), group, sub, page);
+        if (cacheKey.isEmpty() || ticket != cache.generation()) return;
+        String serialized = data.toString();
+        long fetchedAt = data.optLong("fetchedAt", System.currentTimeMillis());
+        pageMemory.put(cacheKey, new MemoryPage(serialized, fetchedAt, ticket));
+        if (publicDirectory(s.provider, s.home)) {
+            try {
+                JSONObject snapshot = new JSONObject(serialized);
+                REFRESHER.execute(() -> cache.save(cacheKey, ticket, snapshot));
+            } catch (JSONException | RejectedExecutionException ignored) { }
+        }
     }
 
     private void refreshPage(String key, String source, String group, String sub, int page, long ticket) {
@@ -679,7 +750,7 @@ public final class GuanyingCatalog {
             if (refreshing.size() >= 2 || !refreshing.add(key)) return;
         }
         try {
-            LOOKUPS.execute(() -> {
+            REFRESHER.execute(() -> {
                 try {
                     screen.refreshCatalog(() -> {
                         Session owner = loaded;
@@ -753,6 +824,7 @@ public final class GuanyingCatalog {
     }
 
     void close() {
+        pageMemory.evictAll();
         lines.close();
         discovery.close();
     }

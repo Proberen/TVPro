@@ -34,10 +34,24 @@ import okhttp3.HttpUrl;
 final class GuanyingArtwork {
     static final String PREFIX = "/guanying-art/";
     private static final String ORIGIN = "https://appassets.androidplatform.net";
-    private static final Pattern HEADER = Pattern.compile("(?i)@(Headers|Referer|User-Agent|Cookie)=");
+    static final Pattern HEADER = Pattern.compile("(?i)@(Headers|Referer|User-Agent|Cookie)=");
     private final LruCache<String, GlideUrl> posters = new LruCache<>(1024);
     private final LruCache<String, Long> failures = new LruCache<>(256);
-    private final Semaphore loads = new Semaphore(4, true);
+    private static final LruCache<String, byte[]> encoded = new LruCache<String, byte[]>(8 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String key, byte[] value) {
+            return Math.max(1, value.length);
+        }
+    };
+    private final Semaphore loads = new Semaphore(8);
+
+    static void clearCache() {
+        encoded.evictAll();
+    }
+
+    static void putEncoded(String tier, String token, byte[] bytes) {
+        encoded.put(tier + ":" + token, bytes);
+    }
 
     void attach(JSONObject card, Site site) throws JSONException {
         String raw = card.optString("poster");
@@ -105,27 +119,35 @@ final class GuanyingArtwork {
         String[] parts = path.substring(PREFIX.length()).split("/", -1);
         if (parts.length != 2) return empty();
         String tier = parts[0], token = parts[1];
-        GlideUrl source = posters.get(token);
-        Long retry = failures.get(token);
-        if (source == null || (retry != null && SystemClock.elapsedRealtime() < retry)) return empty();
         int width, height;
         switch (tier) {
             case "hero" -> { width = 1280; height = 720; }
             case "thumb" -> { width = 240; height = 360; }
-            case "poster" -> { width = 480; height = 720; }
+            case "poster" -> { width = 320; height = 480; }
             default -> { return empty(); }
         }
+        String cacheKey = tier + ":" + token;
+        byte[] cached = encoded.get(cacheKey);
+        if (cached != null) return okResponse(cached);
+        GlideUrl source = posters.get(token);
+        Long retry = failures.get(token);
+        if (source == null || (retry != null && SystemClock.elapsedRealtime() < retry)) return empty();
         boolean acquired = false;
         RequestManager manager = Glide.with(context.getApplicationContext());
         FutureTarget<Bitmap> target = null;
         try {
-            acquired = loads.tryAcquire(2, TimeUnit.SECONDS);
+            acquired = loads.tryAcquire(3, TimeUnit.SECONDS);
             if (!acquired) return empty();
+            cached = encoded.get(cacheKey);
+            if (cached != null) return okResponse(cached);
             target = manager.asBitmap().load(source).downsample(DownsampleStrategy.CENTER_INSIDE).submit(width, height);
             Bitmap image = target.get(4, TimeUnit.SECONDS);
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            if (image.compress(Bitmap.CompressFormat.JPEG, 84, bytes))
-                return new WebResourceResponse("image/jpeg", null, new ByteArrayInputStream(bytes.toByteArray()));
+            if (image.compress(Bitmap.CompressFormat.JPEG, 82, bytes)) {
+                byte[] jpegBytes = bytes.toByteArray();
+                encoded.put(cacheKey, jpegBytes);
+                return okResponse(jpegBytes);
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
@@ -139,7 +161,15 @@ final class GuanyingArtwork {
         return empty();
     }
 
+    private static WebResourceResponse okResponse(byte[] jpegBytes) {
+        return new WebResourceResponse("image/jpeg", null, 200, "OK",
+                Map.of("Cache-Control", "public, max-age=86400, immutable"),
+                new ByteArrayInputStream(jpegBytes));
+    }
+
     private static WebResourceResponse empty() {
-        return new WebResourceResponse("image/jpeg", null, null);
+        return new WebResourceResponse("image/jpeg", null, 504, "Gateway Timeout",
+                Map.of("Cache-Control", "no-store"),
+                new ByteArrayInputStream(new byte[0]));
     }
 }

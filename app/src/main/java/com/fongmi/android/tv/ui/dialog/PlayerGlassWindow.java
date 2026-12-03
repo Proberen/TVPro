@@ -15,6 +15,8 @@ import com.fongmi.android.tv.utils.ResUtil;
  */
 public final class PlayerGlassWindow {
 
+    private static final boolean ENABLE_CROSS_WINDOW_BLUR = false;
+
     private PlayerGlassWindow() {
     }
 
@@ -23,7 +25,7 @@ public final class PlayerGlassWindow {
     }
 
     public static void apply(@Nullable Window window) {
-        if (window == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        if (!ENABLE_CROSS_WINDOW_BLUR || window == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
         try {
             WindowManager wm = window.getWindowManager();
             if (wm == null || !wm.isCrossWindowBlurEnabled()) return;

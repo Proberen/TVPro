@@ -65,6 +65,10 @@ public final class GuanyingLibrary {
     private final LruCache<String, Hero> heroes = new LruCache<>(8);
     private record Detail(JSONObject data, JSONArray lines) {}
     private record Hero(JSONObject origin, Progress progress, String episodeKey, String label, boolean next) {}
+    private record BindingsCache(Map<String, JSONArray> byWork, Map<String, JSONObject> byPlayback,
+                                 Set<Integer> boundCids, Set<String> unresolvedSources) {}
+    private BindingsCache cachedBindings;
+    private Map<String, JSONObject> cachedFollows;
     private final Runnable notifyShelf = () -> {
         Runnable listener = onShelfChanged;
         if (!closed && listener != null) listener.run();
@@ -99,9 +103,58 @@ public final class GuanyingLibrary {
     public synchronized void close() {
         closed = true;
         onShelfChanged = null;
+        cachedBindings = null;
+        cachedFollows = null;
         EventBus.getDefault().unregister(this);
         main.removeCallbacks(notifyShelf);
         refresher.shutdownNow();
+    }
+
+    private synchronized BindingsCache bindingsCache() throws JSONException {
+        if (cachedBindings != null) {
+            boolean staleCid = false;
+            for (String src : cachedBindings.unresolvedSources()) {
+                if (catalog.cid(src) >= 0) { staleCid = true; break; }
+            }
+            if (!staleCid) return cachedBindings;
+        }
+        Map<String, JSONArray> byWork = new HashMap<>();
+        Map<String, JSONObject> byPlayback = new HashMap<>();
+        Set<Integer> boundCids = new HashSet<>();
+        Set<String> unresolvedSources = new HashSet<>();
+        for (Map.Entry<String, ?> entry : bindings.getAll().entrySet()) {
+            if (!(entry.getValue() instanceof String raw)) continue;
+            JSONArray links = new JSONArray(raw);
+            byWork.put(entry.getKey(), links);
+            for (int i = 0; i < links.length(); i++) {
+                JSONObject link = links.getJSONObject(i);
+                String linkSource = link.optString("source");
+                if (!linkSource.isEmpty()) {
+                    int linkCid = catalog.cid(linkSource);
+                    if (linkCid >= 0) boundCids.add(linkCid);
+                    else unresolvedSources.add(linkSource);
+                }
+                if (link.optJSONObject("origin") == null) continue;
+                String physical = key(linkSource, link.optString("site"), link.optString("id"));
+                JSONObject previous = byPlayback.get(physical);
+                if (previous == null || previous.optLong("at") < link.optLong("at")) byPlayback.put(physical, link);
+            }
+        }
+        return cachedBindings = new BindingsCache(byWork, byPlayback, boundCids, unresolvedSources);
+    }
+
+    private synchronized Map<String, JSONObject> followsCache() throws JSONException {
+        if (cachedFollows != null) return cachedFollows;
+        Map<String, JSONObject> parsed = new HashMap<>();
+        for (Map.Entry<String, ?> entry : follows.getAll().entrySet()) {
+            if (!(entry.getValue() instanceof String raw)) continue;
+            parsed.put(entry.getKey(), new JSONObject(raw));
+        }
+        return cachedFollows = parsed;
+    }
+
+    private static boolean usableHistory(History item) {
+        return item != null && item.getKey() != null && item.getPosition() > 0 && item.getCreateTime() > 0;
     }
 
     private static String key(String source, String site, String id) {
@@ -145,10 +198,11 @@ public final class GuanyingLibrary {
 
     private Progress progress(JSONObject origin, Map<String, History> records) throws JSONException {
         String source = origin.optString("source"), site = origin.optString("site"), id = origin.optString("id");
-        JSONArray aliases = new JSONArray(bindings.getString(key(source, site, id), "[]"));
+        JSONArray aliases = bindingsCache().byWork().get(key(source, site, id));
+        int count = aliases == null ? 0 : aliases.length();
         Progress latest = null;
-        for (int i = 0; i <= aliases.length(); i++) {
-            JSONObject binding = i == aliases.length() ? origin : aliases.getJSONObject(i);
+        for (int i = 0; i <= count; i++) {
+            JSONObject binding = i == count ? origin : aliases.getJSONObject(i);
             String provider = binding.optString("source"), key = binding.optString("site"), vodId = binding.optString("id");
             History h = records == null ? history(provider, key, vodId) : records.get(nativeKey(catalog.cid(provider), key, vodId));
             if (h != null && (latest == null || h.getCreateTime() > latest.history.getCreateTime())) latest = new Progress(binding, h);
@@ -195,6 +249,7 @@ public final class GuanyingLibrary {
             if (oldest != null) edit.remove(oldest);
         }
         edit.putString(id, recent.toString()).apply();
+        cachedBindings = null;
     }
 
     JSONObject playBound(JSONObject origin, GuanyingCatalog.Session owner, String id, String site,
@@ -378,6 +433,7 @@ public final class GuanyingLibrary {
     public synchronized JSONObject unfollow(String source, String site, String id) throws JSONException {
         String key = key(source, site, id);
         follows.edit().remove(key).apply();
+        cachedFollows = null;
         retryAfter.remove(key);
         return new JSONObject().put("followed", false);
     }
@@ -385,6 +441,7 @@ public final class GuanyingLibrary {
     private void store(String key, JSONObject data, long followedAt) throws JSONException {
         data.put("followedAt", followedAt).put("checkedAt", System.currentTimeMillis());
         follows.edit().putString(key, data.toString()).apply();
+        cachedFollows = null;
     }
 
     public JSONObject play(String site, String id, int route, int episode, boolean resume) throws Exception {
@@ -523,18 +580,7 @@ public final class GuanyingLibrary {
     }
 
     private Map<String, JSONObject> physicalBindings() throws JSONException {
-        Map<String, JSONObject> byPlayback = new HashMap<>();
-        for (Object stored : bindings.getAll().values()) {
-            JSONArray links = new JSONArray((String) stored);
-            for (int i = 0; i < links.length(); i++) {
-                JSONObject link = links.getJSONObject(i);
-                if (link.optJSONObject("origin") == null) continue;
-                String physical = key(link.getString("source"), link.getString("site"), link.getString("id"));
-                JSONObject previous = byPlayback.get(physical);
-                if (previous == null || previous.optLong("at") < link.optLong("at")) byPlayback.put(physical, link);
-            }
-        }
-        return byPlayback;
+        return bindingsCache().byPlayback();
     }
 
     private static boolean mediaHistory(History h) {
@@ -553,7 +599,7 @@ public final class GuanyingLibrary {
         String physical = key(source, site, id);
         JSONObject link = links.get(physical);
         boolean finished = LibraryEpisodes.complete(h);
-        if (finished && link == null && details.get(physical) == null && !follows.contains(physical)) return null;
+        if (finished && link == null && details.get(physical) == null && !followsCache().containsKey(physical)) return null;
         JSONObject origin = link == null ? nativeCard(provider, h.getCid(), h.getKey(), name, h.getVodPic(), h.getCreateTime()) : card(link.getJSONObject("origin"));
         if (origin == null || origin.optString("title").isBlank()) return null;
         if (link == null) link = new JSONObject().put("source", source).put("site", site).put("id", id);
@@ -596,9 +642,9 @@ public final class GuanyingLibrary {
         Detail opened = details.get(physical);
         JSONArray lines = opened == null ? null : opened.lines;
         if (lines == null || lines.length() == 0) {
-            String saved = follows.getString(physical, null);
+            JSONObject saved = followsCache().get(physical);
             if (saved == null) return "";
-            lines = new JSONObject(saved).getJSONArray("lines");
+            lines = saved.getJSONArray("lines");
         }
         for (int i = 0; i < lines.length(); i++) {
             JSONObject line = lines.getJSONObject(i);
@@ -654,23 +700,35 @@ public final class GuanyingLibrary {
     public JSONObject shelf() throws Exception {
         String source = catalog.active();
         int cid = catalog.cid(source);
+        BindingsCache bindingData = bindingsCache();
+        Map<String, JSONObject> followsMap = followsCache();
         Map<String, History> recent = new HashMap<>();
-        if (cid >= 0) for (History h : History.get(cid)) recent.put(h.getKey(), h);
-        Map<String, ?> linksByWork = bindings.getAll();
         Map<String, History> records = new HashMap<>();
-        if (!linksByWork.isEmpty() || !follows.getAll().isEmpty())
-            for (History h : AppDatabase.get().getHistoryDao().findAll()) records.put(h.getKey(), h);
+        if (cid >= 0) {
+            for (History h : History.get(cid)) {
+                recent.put(h.getKey(), h);
+                if (usableHistory(h)) records.put(h.getKey(), h);
+            }
+        }
+        if (!bindingData.boundCids().isEmpty()) {
+            for (int otherCid : bindingData.boundCids()) {
+                if (otherCid < 0 || otherCid == cid) continue;
+                for (History h : History.get(otherCid)) {
+                    if (usableHistory(h)) records.put(h.getKey(), h);
+                }
+            }
+        }
         List<JSONObject> watch = new ArrayList<>();
         List<JSONObject> following = new ArrayList<>();
         List<JSONObject> toRefresh = new ArrayList<>();
-        for (Object value : follows.getAll().values()) {
-            JSONObject stored = new JSONObject((String) value);
+        for (JSONObject stored : followsMap.values()) {
             String site = stored.getString("site");
             String id = stored.getString("id");
             boolean active = source.equals(stored.getString("source"));
             History h = active ? recent.remove(nativeKey(cid, site, id)) : null;
             // The native home query limits recent entries. A subscription may be older.
             if (active && h == null) h = records.get(nativeKey(cid, site, id));
+            if (active && h == null && cid >= 0) h = AppDatabase.get().getHistoryDao().find(cid, nativeKey(cid, site, id));
             JSONObject item = LibraryEpisodes.describe(card(stored), stored.getJSONArray("lines"), h, true, active);
             item.put("updatedAt", Math.max(stored.getLong("followedAt"), h == null ? 0 : h.getCreateTime()));
             if (active) decorateProgress(item, progress(item, records));
@@ -681,15 +739,14 @@ public final class GuanyingLibrary {
             if (active) toRefresh.add(stored);
         }
         Set<String> physical = new HashSet<>();
-        for (Object value : linksByWork.values()) {
-            JSONArray links = new JSONArray((String) value);
+        for (JSONArray links : bindingData.byWork().values()) {
             JSONObject first = links.optJSONObject(0);
             JSONObject origin = first == null ? null : first.optJSONObject("origin");
             if (origin == null || !source.equals(origin.optString("source"))) continue;
             Progress last = progress(origin, records);
             if (last == null || last.history.getPosition() <= 0 || LibraryEpisodes.complete(last.history)) continue;
             physical.add(last.history.getKey());
-            if (follows.contains(key(source, origin.optString("site"), origin.optString("id")))) continue;
+            if (followsMap.containsKey(key(source, origin.optString("site"), origin.optString("id")))) continue;
             JSONObject item = card(origin).put("followed", false);
             decorateProgress(item, last);
             catalog.artwork.restore(item);

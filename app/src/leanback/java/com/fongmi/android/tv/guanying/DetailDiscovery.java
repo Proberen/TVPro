@@ -35,9 +35,19 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Incremental work per open detail. The bridge polls snapshots without waiting for any site. */
 final class DetailDiscovery {
+    private static final int INITIAL_SITE_BUDGET = 12;
+    private static final int FALLBACK_BATCH_SIZE = 16;
+    private static final Pattern HIGH_QUALITY_SITE = Pattern.compile("(?i).*(?:4k|2160|原画|原畫|蓝光|藍光|臻彩|hdr|杜比).*");
+    private static final Pattern FAST_DIRECT_SITE = Pattern.compile(".*(?:直连|直鏈|秒播|闪电|虎斑|立播).*");
+    private static final Pattern VERIFIED_HEIGHT = Pattern.compile("(\\d{3,5})\\s*p\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern VERIFIED_4K = Pattern.compile("4k", Pattern.CASE_INSENSITIVE);
     private final GuanyingCatalog catalog;
     private final ThreadPoolExecutor manifests = pool(3, 64), firstHttp = pool(2, 64), http = pool(3, 512), plugins = pool(4, 256);
     private final ScheduledThreadPoolExecutor timers = new ScheduledThreadPoolExecutor(1);
@@ -47,9 +57,28 @@ final class DetailDiscovery {
     private Runnable onDrawerChanged;
     private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean notifyPending;
+    private long notifyScheduledAt;
     private volatile boolean inNativeScreen;
     private long latestOrder;
     private boolean closed;
+    private final Runnable notifyTask = this::dispatchNotifications;
+
+    private void dispatchNotifications() {
+        String id;
+        Runnable listener;
+        synchronized (this) {
+            notifyPending = false;
+            notifyScheduledAt = 0L;
+            if (closed) return;
+            long now = SystemClock.elapsedRealtime();
+            if (active != null) active.lastDispatchedAt = now;
+            if (drawer != null) drawer.lastDispatchedAt = now;
+            id = !inNativeScreen && active != null ? active.id : null;
+            listener = onDrawerChanged;
+        }
+        if (id != null) catalog.linesChanged(id);
+        if (listener != null) listener.run();
+    }
 
     private static ThreadPoolExecutor pool(int limit, int queue) {
         ThreadPoolExecutor pool = new ThreadPoolExecutor(limit, limit, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(queue));
@@ -70,12 +99,14 @@ final class DetailDiscovery {
     private static final class Row {
         final Target target;
         final String vodId, flag, action;
-        final JSONObject json;
+        volatile JSONObject json;
+        volatile String wireJson;
         final Map<String, Episode> episodes = new LinkedHashMap<>();
         final Set<String> folders = new HashSet<>();
         WorkMatcher.Work evidence;
         DirectPlayback direct;
         int version;
+        boolean published;
 
         Row(Target target, String vodId, String flag, String action, String status, String name) throws JSONException {
             this.target = target;
@@ -93,11 +124,34 @@ final class DetailDiscovery {
             vodId = source.vodId;
             flag = source.flag;
             action = source.action;
-            json = new JSONObject(source.json.toString());
+            json = new JSONObject(source.wireJson());
             episodes.putAll(source.episodes);
             folders.addAll(source.folders);
             evidence = source.evidence;
             direct = source.direct;
+        }
+
+        synchronized void markChanged(int nextVersion) {
+            version = nextVersion;
+            published = true;
+            wireJson = null;
+        }
+
+        synchronized void copyForWrite() throws JSONException {
+            if (!published) return;
+            json = new JSONObject(wireJson());
+            published = false;
+            wireJson = null;
+        }
+
+        synchronized String wireJson() {
+            if (wireJson == null) wireJson = json.toString();
+            return wireJson;
+        }
+
+        synchronized JSONObject snapshot() {
+            published = true;
+            return json;
         }
 
         String id() { return json.optString("id"); }
@@ -112,8 +166,13 @@ final class DetailDiscovery {
         final Map<String, Row> children = new LinkedHashMap<>();
         final Map<String, Job> jobs = new HashMap<>();
         final Map<String, Job> suspended = new LinkedHashMap<>();
-        int serial, total, completed, failed;
-        boolean stopped, freshReady;
+        final Map<String, Job> deferred = new LinkedHashMap<>();
+        final AtomicBoolean firstReadyNotified = new AtomicBoolean();
+        final AtomicInteger pending = new AtomicInteger();
+        final int enabledProviders;
+        volatile long lastDispatchedAt = SystemClock.elapsedRealtime();
+        int serial, total, completed, failed, searchSubmitted;
+        boolean stopped, freshReady, fullScan;
         Row played;
         int playedCid;
         Query(long order, JSONObject card, Set<String> enabled) { this(Long.toString(order), card, enabled); }
@@ -122,7 +181,16 @@ final class DetailDiscovery {
             this.id = id;
             this.card = card;
             this.work = WorkMatcher.work(card.optString("title"), card.optString("group"), card.optString("meta"));
+            this.enabledProviders = Math.max(1, enabled.size());
             cacheKey = token(card.optString("source"), card.optString("site"), card.optString("id"), work.key(), new JSONArray(enabled).toString());
+        }
+
+        void syncPending() {
+            pending.set(Math.max(0, total - completed));
+        }
+
+        boolean isComplete() {
+            return stopped || (pending.get() == 0 && suspended.isEmpty());
         }
     }
 
@@ -163,8 +231,17 @@ final class DetailDiscovery {
         Set<String> enabled = catalog.enabled();
         Query q = active = new Query(order, card, enabled);
         Cached cached = cache.get(q.cacheKey);
-        if (cached != null && SystemClock.elapsedRealtime() - cached.at < 600_000)
-            for (Row row : cached.rows) upsert(q, new Row(row));
+        if (cached != null && SystemClock.elapsedRealtime() - cached.at < 600_000) {
+            for (Row row : cached.rows) {
+                Row copy = new Row(row);
+                if (!copy.vodId.isEmpty() && !copy.flag.isEmpty()) {
+                    String quality = PlaybackQuality.read(catalog.cid(copy.target.source.id()), copy.target.siteKey(), copy.vodId, copy.flag);
+                    if (!quality.isEmpty()) copy.json.put("verifiedQuality", quality);
+                }
+                copy.markChanged(++q.serial);
+                q.rows.put(copy.id(), copy);
+            }
+        }
         for (String providerId : enabled) {
             GuanyingCatalog.Provider p = catalog.provider(providerId);
             Target sourceTarget = new Target(p, null, null, null);
@@ -203,6 +280,8 @@ final class DetailDiscovery {
         sites.sort(Comparator.comparingInt(s -> priority(s, job.query.card.optString("site"), job.target.source.defaultHome())));
         Set<String> keys = new HashSet<>();
         boolean firstDirect = true;
+        int perProviderCap = Math.max(3, (INITIAL_SITE_BUDGET + job.query.enabledProviders - 1) / Math.max(1, job.query.enabledProviders));
+        int providerPlanned = 0;
         for (Site site : sites) {
             boolean original = job.target.source.id().equals(job.query.card.optString("source")) && site.getKey().equals(job.query.card.optString("site"));
             boolean seed = original && !job.query.card.optString("id").startsWith("msearch:");
@@ -213,14 +292,41 @@ final class DetailDiscovery {
             if (site.getType() != 3) firstDirect = false;
             if (seed) schedule(job, target, "original", executor, child -> resolve(child, target, job.query.card.optString("id"), true, null));
             if (site.isSearchable() && !site.getKey().equalsIgnoreCase("douban") && !site.isIndex()
-                    && !"push_agent".equals(site.getKey())) schedule(job, target, "search", executor, this::search);
+                    && !"push_agent".equals(site.getKey())) {
+                boolean priorityWave = providerPlanned < perProviderCap;
+                if (scheduleOrDefer(job, target, "search", executor, this::search, priorityWave)) providerPlanned++;
+            }
         }
     }
 
-    private static int priority(Site site, String original, String defaultHome) {
-        if (site.getKey().equals(original) || site.getKey().equals(defaultHome)) return 0;
-        if (site.getType() < 3 || site.getName().matches(".*(?:直连|直鏈|秒播|闪电|虎斑|立播).*")) return 1;
-        return 2;
+    static int priority(Site site, String original, String defaultHome) {
+        String key = site.getKey() == null ? "" : site.getKey();
+        if (key.equals(original) || key.equals(defaultHome)) return 0;
+        String name = site.getName() == null ? "" : site.getName();
+        if (site.getType() != 4 && HIGH_QUALITY_SITE.matcher(name).matches()) return 1;
+        if (site.getType() < 3 || FAST_DIRECT_SITE.matcher(name).matches()) return 2;
+        return 3;
+    }
+
+    static boolean isVerifiedNon4K(String verifiedQuality) {
+        if (verifiedQuality == null || verifiedQuality.isEmpty()) return false;
+        if (VERIFIED_4K.matcher(verifiedQuality).find()) return false;
+        Matcher m = VERIFIED_HEIGHT.matcher(verifiedQuality);
+        if (!m.find()) return false;
+        int height = Integer.parseInt(m.group(1));
+        return height > 0 && height < 2160;
+    }
+
+    private static boolean isVerifiedNon4K(Row row) {
+        return row != null && isVerifiedNon4K(row.json.optString("verifiedQuality"));
+    }
+
+    private static int recommendedReadyCount(Query q) {
+        int count = 0;
+        for (Row r : q.rows.values()) {
+            if ("ready".equals(r.json.optString("status")) && !isVerifiedNon4K(r)) count++;
+        }
+        return count;
     }
 
     @FunctionalInterface
@@ -345,6 +451,43 @@ final class DetailDiscovery {
         if (alive(parent)) submit(parent.query, t, phase, executor, work);
     }
 
+    private synchronized boolean scheduleOrDefer(Job parent, Target t, String phase, ThreadPoolExecutor executor,
+                                                 Operation work, boolean priorityWave) {
+        if (!alive(parent)) return false;
+        Query q = parent.query;
+        Job candidate = new Job(q, t, phase, executor, work);
+        if (q.stopped) return false;
+        if (q.jobs.containsKey(candidate.key) || q.suspended.containsKey(candidate.key)) return true;
+        boolean activatedWave = priorityWave && parent.phase.startsWith("activated-");
+        if (q.fullScan || activatedWave || (priorityWave && q.searchSubmitted < INITIAL_SITE_BUDGET && recommendedReadyCount(q) < 6)) {
+            q.deferred.remove(candidate.key);
+            if ("search".equals(phase)) q.searchSubmitted++;
+            submit(q, t, phase, executor, work);
+            return true;
+        }
+        Job existing = q.deferred.get(candidate.key);
+        if (existing == null || (existing.target.owner == null && t.owner != null)) {
+            q.deferred.put(candidate.key, candidate);
+        }
+        return false;
+    }
+
+    private void drainDeferred(Query q, int limit) {
+        if (q.deferred.isEmpty()) return;
+        List<Job> candidates = new ArrayList<>(q.deferred.values());
+        String originalSite = q.card.optString("site");
+        candidates.sort(Comparator.comparingInt(j -> j.target.site == null ? 3 : priority(j.target.site, originalSite, j.target.source.defaultHome())));
+        int submitted = 0;
+        for (Job job : candidates) {
+            if (limit > 0 && submitted >= limit) break;
+            q.deferred.remove(job.key);
+            if (q.jobs.containsKey(job.key) || q.suspended.containsKey(job.key)) continue;
+            if ("search".equals(job.phase)) q.searchSubmitted++;
+            submit(q, job.target, job.phase, job.pool, job.operation);
+            submitted++;
+        }
+    }
+
     private synchronized void submit(Query q, Target t, String phase, ThreadPoolExecutor executor, Operation work) {
         Job job = new Job(q, t, phase, executor, work);
         if (q.jobs.containsKey(job.key) || q.stopped) return;
@@ -354,6 +497,7 @@ final class DetailDiscovery {
         }
         q.jobs.put(job.key, job);
         q.total++;
+        q.syncPending();
         try {
             job.deadline = timers.schedule(() -> expire(job), 90, TimeUnit.SECONDS);
             job.task = executor.submit(() -> {
@@ -402,11 +546,17 @@ final class DetailDiscovery {
                 break;
             }
         }
-        job.query.completed++;
-        changed();
         job.finished = true;
         if (job.timeout != null) job.timeout.cancel(false);
         if (job.deadline != null) job.deadline.cancel(false);
+        job.query.completed++;
+        job.query.syncPending();
+        Query q = job.query;
+        if (!q.stopped && !q.fullScan && q.pending.get() == 0 && q.suspended.isEmpty()
+                && !q.deferred.isEmpty() && recommendedReadyCount(q) == 0) {
+            drainDeferred(q, FALLBACK_BATCH_SIZE);
+        }
+        changed(q, false, q.isComplete());
     }
 
     private synchronized void publish(Job job, Row row) throws JSONException {
@@ -420,39 +570,50 @@ final class DetailDiscovery {
                     markAmbiguous(job.query, row);
                 }
             }
-            if ("ready".equals(row.json.optString("status"))) job.query.freshReady = true;
-            upsert(job.query, row);
+            boolean ready = "ready".equals(row.json.optString("status"));
+            if (ready) job.query.freshReady = true;
+            boolean firstReady = ready && job.query.firstReadyNotified.compareAndSet(false, true);
+            upsert(job.query, row, firstReady);
         }
     }
 
     private void markAmbiguous(Query q, Row row) throws JSONException {
         if ("inspect".equals(row.json.optString("action"))) return;
+        row.copyForWrite();
         row.json.put("note", "同名条目有不同年份或类型，请核对 " + row.json.optString("title") + " " + row.json.optString("year"));
         row.json.put("status", "candidate").put("action", "inspect");
-        row.version = ++q.serial;
+        row.markChanged(++q.serial);
     }
 
     private void upsert(Query q, Row row) {
-        row.version = ++q.serial;
-        q.rows.put(row.id(), row);
-        changed();
+        upsert(q, row, false);
     }
 
-    private void changed() {
-        if (notifyPending || closed) return;
+    private void upsert(Query q, Row row, boolean urgentReady) {
+        row.markChanged(++q.serial);
+        q.rows.put(row.id(), row);
+        changed(q, urgentReady, q.isComplete());
+    }
+
+    private void changed(Query q, boolean urgentReady, boolean done) {
+        if (closed) return;
+        long now = SystemClock.elapsedRealtime();
+        long delay;
+        if (urgentReady) {
+            delay = 16L;
+        } else if (done || (onDrawerChanged != null && q == drawer)) {
+            delay = 24L;
+        } else {
+            long last = q == null ? 0L : q.lastDispatchedAt;
+            long elapsed = last == 0L ? 240L : Math.max(0L, now - last);
+            delay = Math.max(32L, 240L - elapsed);
+        }
+        long targetAt = now + delay;
+        if (notifyPending && targetAt >= notifyScheduledAt) return;
+        if (notifyPending) main.removeCallbacks(notifyTask);
         notifyPending = true;
-        main.postDelayed(() -> {
-            String id;
-            Runnable listener;
-            synchronized (this) {
-                notifyPending = false;
-                if (closed) return;
-                id = !inNativeScreen && active != null ? active.id : null;
-                listener = onDrawerChanged;
-            }
-            if (id != null) catalog.linesChanged(id);
-            if (listener != null) listener.run();
-        }, 24);
+        notifyScheduledAt = targetAt;
+        main.postDelayed(notifyTask, delay);
     }
 
     record Candidate(String rowId, String source, int cid, String site, String id, String flag, String label,
@@ -463,6 +624,7 @@ final class DetailDiscovery {
         if (drawer != null) cancel(drawer);
         Set<String> enabled = catalog.enabled();
         Query q = drawer = new Query(ticket, card, enabled);
+        q.fullScan = true;
         onDrawerChanged = listener;
         Cached cached = cache.get(q.cacheKey);
         if (cached != null && SystemClock.elapsedRealtime() - cached.at < 60_000)
@@ -536,23 +698,36 @@ final class DetailDiscovery {
         Query q = active;
         JSONArray out = new JSONArray();
         if (q == null || !q.id.equals(id)) return new JSONObject().put("cursor", Math.max(after, 0)).put("total", 0)
-                .put("completed", 0).put("failed", 0).put("done", true).put("lines", out);
+                .put("completed", 0).put("failed", 0).put("deferred", 0).put("fullScan", false).put("done", true).put("lines", out);
         if (q.played != null) {
             Row selected = q.rows.get(q.played.id());
             if (selected != null) {
                 String quality = PlaybackQuality.read(q.playedCid, selected.target.siteKey(), selected.vodId, selected.flag);
                 if (!quality.isEmpty() && !quality.equals(selected.json.optString("verifiedQuality"))) {
+                    selected.copyForWrite();
                     selected.json.put("verifiedQuality", quality);
-                    upsert(q, selected);
+                    selected.markChanged(++q.serial);
                 }
             }
         }
         List<Row> pending = q.rows.values().stream().filter(r -> r.version > after)
-                .sorted(Comparator.comparingInt(r -> r.version)).limit(12).toList();
+                .sorted(Comparator.comparingInt(r -> r.version)).limit(48).toList();
         int cursor = Math.max(0, after);
-        for (Row row : pending) { cursor = row.version; out.put(new JSONObject(row.json.toString())); }
+        for (Row row : pending) { cursor = row.version; out.put(row.snapshot()); }
         return new JSONObject().put("cursor", cursor).put("total", q.total).put("completed", q.completed)
-                .put("moreRows", cursor < q.serial).put("failed", q.failed).put("done", (q.stopped || (q.completed >= q.total && q.suspended.isEmpty())) && cursor >= q.serial).put("lines", out);
+                .put("moreRows", cursor < q.serial).put("failed", q.failed)
+                .put("deferred", q.deferred.size()).put("fullScan", q.fullScan)
+                .put("done", (q.stopped || (q.completed >= q.total && q.suspended.isEmpty())) && cursor >= q.serial).put("lines", out);
+    }
+
+    synchronized JSONObject expand(String id) throws IOException, JSONException {
+        Query q = require(id);
+        q.fullScan = true;
+        q.stopped = false;
+        drainDeferred(q, 0);
+        changed(q, false, q.isComplete());
+        return new JSONObject().put("deferred", q.deferred.size()).put("total", q.total)
+                .put("completed", q.completed).put("done", q.isComplete()).put("fullScan", q.fullScan);
     }
 
     private synchronized Query require(String id) throws IOException {
@@ -608,6 +783,7 @@ final class DetailDiscovery {
                 q.jobs.remove(old.key);
                 if (old.failed) q.failed--;
                 q.completed--; q.total--;
+                q.syncPending();
                 state(q, row, "candidate", "正在重试该站点", "");
                 submit(q, old.target, old.phase, old.pool, old.operation);
             }
@@ -653,11 +829,13 @@ final class DetailDiscovery {
     }
 
     private synchronized void suspendOtherProviders(Query q, String keep) throws JSONException {
+        q.deferred.values().removeIf(j -> j.target.owner != null && !j.target.source.id().equals(keep));
         for (Job job : new ArrayList<>(q.jobs.values())) {
             if (job.finished || job.target.owner == null || job.target.source.id().equals(keep)) continue;
             cancelJob(job);
             q.jobs.remove(job.key);
             q.total--;
+            q.syncPending();
             Target source = new Target(job.target.source, null, null, null);
             upsert(q, new Row(source, "", "", "activate", "candidate", "切回插件继续查询"));
         }
@@ -666,6 +844,7 @@ final class DetailDiscovery {
     private static JSONObject refresh() throws JSONException { return new JSONObject().put("refresh", true); }
 
     private void state(Query q, Row row, String status, String title, String action) throws JSONException {
+        row.copyForWrite();
         row.json.put("status", status).put("name", title).put("action", action);
         upsert(q, row);
     }
@@ -721,6 +900,7 @@ final class DetailDiscovery {
                 q.jobs.remove(job.key);
                 q.suspended.put(job.key, job);
                 q.total--;
+                q.syncPending();
             }
         } else {
             GuanyingCatalog.Session owner = GuanyingCatalog.currentResident();
@@ -747,6 +927,7 @@ final class DetailDiscovery {
 
     private void cancel(Query q) {
         q.stopped = true;
+        q.deferred.clear();
         List<Row> routes = q.rows.values().stream().filter(r -> r.action.equals("play")).limit(24).toList();
         if (!routes.isEmpty() && q.freshReady) cache.put(q.cacheKey, new Cached(SystemClock.elapsedRealtime(), routes));
         for (Job job : q.jobs.values()) {
@@ -765,6 +946,9 @@ final class DetailDiscovery {
 
     synchronized void close() {
         closed = true;
+        main.removeCallbacks(notifyTask);
+        notifyPending = false;
+        notifyScheduledAt = 0L;
         invalidate();
         manifests.shutdownNow(); firstHttp.shutdownNow(); http.shutdownNow(); plugins.shutdownNow(); timers.shutdownNow();
     }

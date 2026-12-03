@@ -31,8 +31,11 @@
 
   function reveal(node, side) {
     if (!node || !node.animate || reduced.matches || document.documentElement.classList.contains('reduce-motion')) return;
-    node.animate([{ opacity: .85, transform: side ? 'translateX(6px)' : 'translateY(4px)' },
-      { opacity: 1, transform: 'none' }], { duration: 110, easing: 'ease-out' });
+    if (node._revealAnim) {
+      try { node._revealAnim.cancel(); } catch (ignored) {}
+    }
+    node._revealAnim = node.animate([{ opacity: .88, transform: side ? 'translateX(6px)' : 'translateY(4px)' },
+      { opacity: 1, transform: 'none' }], { duration: 95, easing: 'cubic-bezier(.2, .8, .2, 1)' });
   }
 
   function release() {
