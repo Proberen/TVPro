@@ -5985,14 +5985,6 @@ public class PlayerManager implements ParseCallback {
         setDanmaku(item, false);
     }
 
-    public void setDanmakuCandidates(List<Danmaku> items) {
-        if (items == null || items.isEmpty()) return;
-        if (spec != null) {
-            for (int i = 1; i < items.size(); i++) spec.addDanmaku(items.get(i));
-        }
-        setDanmaku(items.get(0), false);
-    }
-
     public void reloadDanmaku(Danmaku item) {
         setDanmaku(item, true);
     }

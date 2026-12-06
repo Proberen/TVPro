@@ -2,10 +2,10 @@
 <HorizontalScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:layout_width="wrap_content"
+    android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:clipChildren="false"
-    android:clipToPadding="false"
+    android:clipChildren="true"
+    android:clipToPadding="true"
     android:fillViewport="false"
     android:overScrollMode="never"
     android:scrollbars="none">
@@ -18,12 +18,15 @@
         android:clipToPadding="false"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="2dp">
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp"
+        android:paddingStart="2dp"
+        android:paddingEnd="2dp">
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/next"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:nextFocusLeft="@id/repeat"
             android:text="@string/play_next"
             app:drawableStartCompat="@drawable/ic_hud_next"
@@ -32,7 +35,7 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/prev"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_prev"
             app:drawableStartCompat="@drawable/ic_hud_prev"
             app:drawableTint="@color/selector_tvpro_hud_text" />
@@ -40,7 +43,7 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/episodes"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_episodes"
             app:drawableStartCompat="@drawable/ic_hud_episodes"
             app:drawableTint="@color/selector_tvpro_hud_text" />
@@ -48,7 +51,7 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/discMenu"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:contentDescription="@string/disc_menu_open_hint"
             android:text="@string/disc_menu_open"
             android:visibility="gone" />
@@ -56,13 +59,13 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/reset"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_reset" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/change2"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_change"
             app:drawableStartCompat="@drawable/ic_hud_change"
             app:drawableTint="@color/selector_tvpro_hud_text" />
@@ -70,38 +73,38 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/tvproUpdate"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="有新版本"
             android:visibility="gone" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/fullscreen"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_fullscreen" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/player"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_exo" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/decode"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_decode" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/playParams"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_params" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/panDiagnostic"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:contentDescription="@string/pan_diagnostic_title"
             android:text="@string/pan_diagnostic_entry"
             android:visibility="gone"
@@ -110,13 +113,13 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/codecCapability"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/codec_capability_short" />
 
         <com.fongmi.android.tv.ui.custom.CustomUpDownView
             android:id="@+id/speed"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:fontFeatureSettings="tnum"
             android:text="@string/play_speed"
             app:drawableStartCompat="@drawable/ic_hud_speed"
@@ -125,33 +128,33 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/scale"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_scale" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/lut"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_lut" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/karaoke"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/player_karaoke_mode"
             android:visibility="gone" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/immersiveAudio"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/player_immersive_audio_mode"
             android:visibility="gone" />
 
         <com.fongmi.android.tv.ui.custom.CustomUpDownView
             android:id="@+id/text"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:tag="3"
             android:text="@string/play_track_text"
             app:drawableStartCompat="@drawable/ic_hud_subtitle"
@@ -160,7 +163,7 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/audio"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:tag="1"
             android:text="@string/play_track_audio"
             app:drawableStartCompat="@drawable/ic_hud_audio"
@@ -169,36 +172,33 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/video"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:tag="2"
             android:text="@string/play_track_video" />
 
         <com.fongmi.android.tv.ui.custom.CustomUpDownView
             android:id="@+id/opening"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_op" />
 
         <com.fongmi.android.tv.ui.custom.CustomUpDownView
             android:id="@+id/ending"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_ed" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/danmaku"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/danmaku"
-            android:visibility="gone"
-            app:drawableStartCompat="@drawable/ic_hud_danmaku"
-            app:drawableTint="@color/selector_tvpro_hud_text"
-            tools:visibility="visible" />
+            android:visibility="gone" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/title"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_title"
             android:visibility="gone"
             tools:visibility="visible" />
@@ -206,26 +206,26 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/cast"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_cast" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/timer"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/play_timer" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/repeat"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:nextFocusRight="@id/next"
             android:text="@string/play_repeat" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/qualityOptions"
             style="@style/TVProPlayerAction"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="8dp"
             android:text="@string/tvpro_player_quality"
             android:visibility="gone"
             app:drawableStartCompat="@drawable/ic_hud_quality"

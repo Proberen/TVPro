@@ -14,10 +14,13 @@ import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Track;
 import com.fongmi.android.tv.databinding.AdapterTrackBinding;
+import com.fongmi.android.tv.setting.TvProTheme;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
 
@@ -73,7 +76,11 @@ public class TrackAdapter extends RecyclerView.Adapter<TrackAdapter.ViewHolder> 
         holder.binding.text.setText(item.getName());
         holder.binding.text.setSelected(item.isSelected());
         if (Util.isLeanback()) {
-            holder.binding.text.setCompoundDrawablesRelativeWithIntrinsicBounds(new TrackBadgeDrawable(item.isSelected()), null, null, null);
+            boolean light = TvProTheme.isLight(holder.itemView.getContext());
+            holder.binding.text.setBackgroundResource(light ? R.drawable.selector_control_sheet_button_light : R.drawable.selector_player_child_sheet_button);
+            holder.binding.text.setTextColor(ContextCompat.getColorStateList(holder.itemView.getContext(),
+                    light ? R.color.selector_tvpro_hud_text_light : R.color.selector_control_sheet_text));
+            holder.binding.text.setCompoundDrawablesRelativeWithIntrinsicBounds(new TrackBadgeDrawable(item.isSelected(), light), null, null, null);
             holder.binding.text.setCompoundDrawablePadding(ResUtil.dp2px(12));
         }
     }
@@ -97,13 +104,15 @@ public class TrackAdapter extends RecyclerView.Adapter<TrackAdapter.ViewHolder> 
     private static final class TrackBadgeDrawable extends Drawable {
 
         private final boolean selected;
+        private final boolean light;
         private final int size;
         private final Paint paint;
         private final Path checkPath;
         private final RectF boxRect;
 
-        TrackBadgeDrawable(boolean selected) {
+        TrackBadgeDrawable(boolean selected, boolean light) {
             this.selected = selected;
+            this.light = light;
             this.size = ResUtil.dp2px(18);
             this.paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             this.checkPath = new Path();
@@ -141,14 +150,14 @@ public class TrackAdapter extends RecyclerView.Adapter<TrackAdapter.ViewHolder> 
             boolean focused = isFocusedOrPressed();
             if (selected) {
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(focused ? 0xFF0B0E14 : 0xF5FFFFFF);
+                paint.setColor(light ? (focused ? 0xFFFFFFFF : 0xFF121826) : (focused ? 0xFF0B0E14 : 0xF5FFFFFF));
                 canvas.drawCircle(cx, cy, Math.min(w, h) * 0.46f, paint);
 
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(Math.max(1.5f, w * 0.11f));
                 paint.setStrokeCap(Paint.Cap.ROUND);
                 paint.setStrokeJoin(Paint.Join.ROUND);
-                paint.setColor(focused ? 0xFFFFFFFF : 0xFF0B0E14);
+                paint.setColor(light ? (focused ? 0xFF121826 : 0xFFFFFFFF) : (focused ? 0xFFFFFFFF : 0xFF0B0E14));
                 checkPath.reset();
                 checkPath.moveTo(cx - w * 0.20f, cy + h * 0.01f);
                 checkPath.lineTo(cx - w * 0.05f, cy + h * 0.16f);
@@ -159,7 +168,7 @@ public class TrackAdapter extends RecyclerView.Adapter<TrackAdapter.ViewHolder> 
                 paint.setStrokeWidth(Math.max(1.2f, w * 0.08f));
                 paint.setStrokeCap(Paint.Cap.ROUND);
                 paint.setStrokeJoin(Paint.Join.ROUND);
-                paint.setColor(focused ? 0x990B0E14 : 0x8CFFFFFF);
+                paint.setColor(light ? (focused ? 0xCCFFFFFF : 0x80121826) : (focused ? 0x990B0E14 : 0x8CFFFFFF));
                 float padX = w * 0.12f;
                 float padY = h * 0.20f;
                 boxRect.set(bounds.left + padX, bounds.top + padY, bounds.right - padX, bounds.bottom - padY);

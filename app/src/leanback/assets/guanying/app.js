@@ -22,14 +22,14 @@
   var themeSaving = false;
   var suggestionSeq = 0;
   var rankGroup = { id: 'douban_rank', name: '豆瓣榜单', subs: [] };
-  var tabs = { home: page('home'), category: page('category'), search: page('search'), more: page('more') };
+  var tabs = { home: page('home'), category: page('category'), search: page('search'), nas: page('nas'), more: page('more') };
   var libraryTabs = { keep: page('library'), history: page('library'), following: page('library') };
   libraryTabs.keep.section = 'keep';
   libraryTabs.history.section = 'history';
   libraryTabs.following.section = 'following';
   var heroState = { index: 0, preview: null, timer: 0, previewTimer: 0 };
   var SEARCH_HISTORY_KEY = 'tvpro_search_history_v1';
-  var topLevelTabs = { home: true, category: true, search: true, more: true };
+  var topLevelTabs = { home: true, category: true, search: true, nas: true, more: true };
   var view = tabs.home;
   var stack = [];
   var painted = null;
@@ -62,21 +62,23 @@
     home: createPane('home'),
     category: createPane('category'),
     search: createPane('search'),
+    nas: createPane('nas'),
     more: createPane('more'),
     stage: createPane('stage')
   };
   function paneFor(v) { return (v && panes[v.kind]) || panes.stage; }
   var featureGroups = [
     { label: '媒体工具', items: [
+      { id: 'nas', label: '绿联 NAS', icon: 'M3 4h18v7H3z M3 13h18v7H3z M7.5 7.5h.01 M7.5 16.5h.01 M12 7.5h5 M12 16.5h5' },
       { id: 'files', label: '本地文件', icon: 'M3 6h7l2 3h9v11H3z' },
       { id: 'cast', label: '投屏接收', icon: 'M3 9V4h18v15h-7 M3 15a5 5 0 0 1 5 5 M3 11a9 9 0 0 1 9 9 M3 19v1h1' },
-      { id: 'push', label: '链接推送', icon: 'M10 14l4-4 M8 15l-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0 M13 16a3 3 0 0 0 4 0l4-4a3 3 0 0 0-4-4l-1 1' },
-      { id: 'sites', label: '当前站点', icon: 'M3 5h18v14H3z M3 9h18 M7 13h3m3 0h4' }
+      { id: 'push', label: '链接推送', icon: 'M10 14l4-4 M8 15l-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0 M13 16a3 3 0 0 0 4 0l4-4a3 3 0 0 0-4-4l-1 1' }
     ] },
     { label: '偏好与管理', items: [
+      { id: 'sites', label: '当前站点', icon: 'M3 5h18v14H3z M3 9h18 M7 13h3m3 0h4' },
       { id: 'settings', label: '设置中心', icon: 'M3 6h5m5 0h8 M3 12h11m5 0h2 M3 18h2m5 0h11 M8 3v6 M16 9v6 M7 15v6' },
       { id: 'live-sources', label: '直播源管理', icon: 'M3 5h18v13H3z M8 21h8 M10 9l5 3-5 3z' },
-      { id: 'danmaku-settings', label: '弹幕设置', icon: 'M4 5h16a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 17h-5l-3 3-3-3H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 5z M7 9.5h6 M7 13h9' },
+      { id: 'appearance', label: '外观与主题', icon: 'M12 3a9 9 0 1 0 0 18 2.5 2.5 0 0 0 2.5-2.5c0-.6-.2-1.1-.6-1.5-.4-.4-.6-.9-.6-1.5a2 2 0 0 1 2-2h2.2A3.5 3.5 0 0 0 21 10a7 7 0 0 0-9-7z' },
       { id: 'updates', label: '检查更新', icon: 'M12 3v12 M7 10l5 5 5-5 M5 19h14' }
     ] }
   ];
@@ -326,10 +328,12 @@
     node.itemData = item;
     var art = append(node, 'span', 'art');
     var title = nameOf(item);
-    append(art, 'span', 'placeholder', title).setAttribute('aria-hidden', 'true');
-    image(art, [wide && item.backdrop, wide && item.artworkThumb, item.artworkFallback, item.poster], eager, wide ? function (img) {
-      img.classList.toggle('portrait', img.naturalHeight > img.naturalWidth);
-    } : null);
+    var placeholder = append(art, 'span', 'placeholder', title);
+    placeholder.setAttribute('aria-hidden', 'true');
+    image(art, [wide && item.backdrop, wide && item.artworkThumb, item.artworkFallback, item.poster], eager, function (img) {
+      placeholder.hidden = true;
+      if (wide) img.classList.toggle('portrait', img.naturalHeight > img.naturalWidth);
+    });
     var score = null, badge = '', usedRemarks = false;
     if (item.state === 'new') badge = '有新集';
     else if (item.folder === true) badge = '文件夹';
@@ -410,7 +414,7 @@
   function prepare(v) {
     if (v.version === revision) return;
     v.version = revision;
-    if (v.kind === 'more') return;
+    if (v.kind === 'more' || v.kind === 'nas') return;
     if (v.kind === 'search') cancelSuggestions(v);
     v.ticket++;
     v.status = 'idle';
@@ -721,9 +725,9 @@
   }
 
   function demand(v) {
+    if (v.kind === 'nas' && !v.nasLoaded) readNasList(v);
     if (v.kind === 'settings' && v.status === 'idle') readSettings(v);
     if (v.kind === 'settings' && v.section === 'live' && !v.liveStatus) readLiveSources(v);
-    if (v.kind === 'settings' && v.section === 'danmaku' && !v.danmakuStatus) readDanmakuSettings(v);
     if (v.kind === 'settings' && v.section === 'advanced' && !v.cacheStatus) readCache(v);
     if (v.kind === 'cast' && v.status === 'idle') readCast(v);
     if (sources.status !== 'ready') return;
@@ -1490,7 +1494,9 @@
   }
 
   function openFeature(v, feature) {
-    if (feature.id === 'history' || feature.id === 'keep') {
+    if (feature.id === 'nas') {
+      openTab('nas');
+    } else if (feature.id === 'history' || feature.id === 'keep') {
       var library = page('library');
       library.section = feature.id;
       push(library);
@@ -1498,10 +1504,10 @@
       var liveSettings = page('settings');
       liveSettings.section = 'live';
       push(liveSettings);
-    } else if (feature.id === 'danmaku-settings') {
-      var dmSettings = page('settings');
-      dmSettings.section = 'danmaku';
-      push(dmSettings);
+    } else if (feature.id === 'appearance') {
+      var themeSettings = page('settings');
+      themeSettings.section = 'appearance';
+      push(themeSettings);
     } else if (feature.id === 'updates') {
       openRelease(true);
     } else if (feature.id === 'files' || feature.id === 'cast' || feature.id === 'settings') push(page(feature.id));
@@ -1510,6 +1516,484 @@
     })) {
       remember(v);
       setMoreFeedback(v, '正在打开' + feature.label + '…');
+    }
+  }
+
+  /* ==================== UGREEN NAS (绿联 NAS) ==================== */
+
+  function initNasState(v) {
+    if (!v.nasMode) v.nasMode = 'hub';
+    if (!v.nasList) v.nasList = [];
+    if (!v.scanDevices) v.scanDevices = [];
+    if (!v.scanStatus) v.scanStatus = 'idle';
+    if (!v.browseStatus) v.browseStatus = 'idle';
+    if (!v.browsePath) v.browsePath = '';
+  }
+
+  function readNasList(v) {
+    initNasState(v);
+    v.nasLoaded = true;
+    v.nasLoading = true;
+    request('nasList', {}, function (data, error) {
+      v.nasLoading = false;
+      if (!error && data) v.nasList = array(data.list);
+      if (view === v) show();
+    });
+  }
+
+  function scanNasLan(v) {
+    initNasState(v);
+    if (v.scanStatus === 'scanning') return;
+    v.scanStatus = 'scanning';
+    v.scanError = '';
+    if (view === v) show('nas-scan');
+    request('nasScan', {}, function (data, error) {
+      if (error) {
+        v.scanStatus = 'error';
+        v.scanError = error;
+      } else {
+        v.scanStatus = 'ready';
+        v.scanLocalIp = str(data && data.localIp);
+        v.scanDevices = array(data && data.devices);
+      }
+      if (view === v) show(v.scanDevices.length ? 'nas-scan:0' : 'nas-scan');
+    });
+  }
+
+  function emptyNasForm(prefill) {
+    prefill = prefill || {};
+    var protocol = prefill.protocol === 'smb' ? 'smb' : 'webdav';
+    var https = protocol === 'webdav' && prefill.https === true;
+    var port = prefill.port ? String(prefill.port) : (protocol === 'smb' ? '445' : (https ? '5006' : '5005'));
+    return {
+      id: str(prefill.id),
+      name: str(prefill.name),
+      protocol: protocol,
+      https: https,
+      host: str(prefill.host),
+      port: port,
+      share: str(prefill.share),
+      basePath: str(prefill.basePath),
+      username: str(prefill.username),
+      password: '',
+      hasPassword: prefill.hasPassword === true
+    };
+  }
+
+  function openNasForm(v, prefill, returnMode) {
+    initNasState(v);
+    v.nasReturnMode = returnMode || 'hub';
+    v.nasForm = emptyNasForm(prefill);
+    v.nasFormBusy = false;
+    v.nasFormMsg = '';
+    v.nasFormError = '';
+    v.nasMode = 'form';
+    show('nas-field-host');
+  }
+
+  function nasFormPayload(form) {
+    return {
+      id: str(form.id),
+      name: str(form.name).trim(),
+      protocol: form.protocol === 'smb' ? 'smb' : 'webdav',
+      https: form.protocol === 'webdav' && form.https === true,
+      host: str(form.host).trim(),
+      port: str(form.port).trim(),
+      share: str(form.share).trim(),
+      basePath: str(form.basePath).trim(),
+      username: str(form.username).trim(),
+      password: str(form.password),
+      keepPassword: true
+    };
+  }
+
+  function testNasForm(v) {
+    if (!v.nasForm || v.nasFormBusy) return;
+    v.nasFormBusy = true;
+    v.nasFormMsg = '正在测试绿联 NAS 连接…';
+    v.nasFormError = '';
+    show('nas-test');
+    request('nasTest', nasFormPayload(v.nasForm), function (data, error) {
+      v.nasFormBusy = false;
+      if (error) {
+        v.nasFormMsg = '';
+        v.nasFormError = error;
+      } else {
+        v.nasFormError = '';
+        v.nasFormMsg = str(data && data.message) || '连接成功';
+      }
+      if (view === v) show('nas-save');
+    });
+  }
+
+  function saveNasForm(v) {
+    if (!v.nasForm || v.nasFormBusy) return;
+    v.nasFormBusy = true;
+    v.nasFormMsg = '正在验证并保存绿联 NAS…';
+    v.nasFormError = '';
+    show('nas-save');
+    var payload = nasFormPayload(v.nasForm);
+    payload.verify = true;
+    request('nasSave', payload, function (data, error) {
+      v.nasFormBusy = false;
+      if (error) {
+        v.nasFormMsg = '';
+        v.nasFormError = error;
+        if (view === v) show('nas-save');
+        return;
+      }
+      v.nasList = array(data && data.list);
+      var saved = data && data.saved;
+      toast('已保存并连接「' + str(saved && saved.name || '绿联 NAS') + '」');
+      if (saved && saved.id) browseNas(v, str(saved.id), '');
+      else { v.nasMode = 'hub'; if (view === v) show(); }
+    });
+  }
+
+  function deleteNasConfig(v, id, name) {
+    request('nasDelete', { id: id }, function (data, error) {
+      if (error) { toast(error); return; }
+      v.nasList = array(data && data.list);
+      if (v.activeNasId === id) {
+        v.activeNasId = '';
+        v.browseData = null;
+        v.nasMode = 'hub';
+      }
+      toast('已移除「' + (name || '绿联 NAS') + '」');
+      if (view === v) show('nas-scan');
+    });
+  }
+
+  function browseNas(v, nasId, path) {
+    initNasState(v);
+    var ticket = v.nasBrowseTicket = (v.nasBrowseTicket || 0) + 1;
+    v.nasMode = 'browse';
+    v.activeNasId = nasId;
+    v.browsePath = str(path);
+    v.browseStatus = 'loading';
+    v.browseError = '';
+    if (view === v) show();
+    request('nasBrowse', { id: nasId, path: v.browsePath }, function (data, error) {
+      if (ticket !== v.nasBrowseTicket) return;
+      if (error) {
+        v.browseStatus = 'error';
+        v.browseError = error;
+      } else {
+        v.browseStatus = 'ready';
+        v.browseData = data;
+        v.browsePath = str(data && data.path);
+      }
+      if (view === v) show(v.browseStatus === 'ready' ? (
+        array(data && data.folders).length ? 'nas-dir:0' :
+        array(data && data.videos).length ? 'nas-vid:0' : 'nas-refresh'
+      ) : 'nas-refresh');
+    });
+  }
+
+  function playNasItem(v, item) {
+    if (!v.activeNasId || !item || !item.path) return;
+    if (openingPlay) return;
+    playStatus.textContent = '正在连接绿联 NAS 打开播放器…';
+    playStatus.hidden = false;
+    openingPlay = { key: document.activeElement && document.activeElement.getAttribute('data-key') };
+    request('nasPlay', { id: v.activeNasId, folderPath: v.browsePath || '', path: item.path }, function (_, error) {
+      playStatus.hidden = true;
+      playStatus.textContent = '正在打开播放器…';
+      openingPlay = null;
+      if (error) toast(error);
+    });
+  }
+
+  function nasSvg(pathD) {
+    var icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    var path = document.createElementNS(icon.namespaceURI, 'path');
+    path.setAttribute('d', pathD);
+    icon.appendChild(path);
+    return icon;
+  }
+
+  function renderNas(v) {
+    initNasState(v);
+    var pane = panes.nas;
+    pane.textContent = '';
+    var body = append(pane, 'div', 'page');
+
+    if (v.nasMode === 'form' && v.nasForm) {
+      var form = v.nasForm;
+      var fHead = append(body, 'div', 'nas-head');
+      var fCopy = append(fHead, 'div', 'nas-head-copy');
+      append(fCopy, 'h1', 'page-title', form.id ? '编辑绿联 NAS' : '添加绿联 NAS');
+      append(fCopy, 'p', 'nas-subtitle', '支持绿联 UGOS Pro / UGOS 本地局域网 WebDAV（5005 / 5006）与 SMB（445）直连');
+      var fTopActions = row(fHead, 'nas-head-actions');
+      button(fTopActions, 'nas-form-back', '返回', 'pill chip', function () {
+        v.nasMode = v.nasReturnMode || 'hub';
+        show();
+      });
+
+      var panel = append(body, 'section', 'nas-form-panel');
+      append(panel, 'div', 'eyebrow', '连接协议');
+      var protoRow = row(panel, 'nas-proto-row');
+      [
+        ['webdav-http', 'WebDAV (HTTP 5005)', 'webdav', false, '5005'],
+        ['webdav-https', 'WebDAV HTTPS (5006)', 'webdav', true, '5006'],
+        ['smb', 'SMB (445)', 'smb', false, '445']
+      ].forEach(function (spec) {
+        var active = form.protocol === spec[2] && (spec[2] === 'smb' || form.https === spec[3]);
+        selectMark(button(protoRow, 'nas-proto:' + spec[0], spec[1], 'chip', function () {
+          var prevDefault = form.protocol === 'smb' ? '445' : (form.https ? '5006' : '5005');
+          form.protocol = spec[2];
+          form.https = spec[3];
+          if (!form.port || form.port === prevDefault) form.port = spec[4];
+          show('nas-proto:' + spec[0]);
+        }), active);
+      });
+
+      var grid = row(panel, 'nas-form-grid');
+      grid.dataset.cols = '2';
+
+      function addInput(key, labelText, fieldName, placeholder, type) {
+        var box = append(grid, 'div', 'nas-field-box');
+        append(box, 'label', '', labelText);
+        var inp = append(box, 'input', 'field');
+        inp.setAttribute('data-key', key);
+        inp.type = type || 'text';
+        inp.autocomplete = 'off';
+        inp.placeholder = placeholder;
+        inp.value = str(form[fieldName]);
+        inp.oninput = function () { form[fieldName] = inp.value; };
+        return inp;
+      }
+
+      addInput('nas-field-host', '局域网 IP 地址', 'host', '例如：192.168.1.88', 'text');
+      addInput('nas-field-port', '端口', 'port', form.protocol === 'smb' ? '445' : (form.https ? '5006' : '5005'), 'text');
+      addInput('nas-field-name', '显示名称（可选）', 'name', '例如：客厅绿联 NAS', 'text');
+      if (form.protocol === 'smb') {
+        addInput('nas-field-share', '共享文件夹名（必填）', 'share', '例如：Video / Media / home', 'text');
+      } else {
+        addInput('nas-field-base', '起始目录（可选，留空浏览全部）', 'basePath', '例如：/Video 或留空', 'text');
+      }
+      addInput('nas-field-user', '绿联账号（用户名）', 'username', 'UGOS 用户名', 'text');
+      addInput('nas-field-pass', form.hasPassword ? '密码（留空保持原密码）' : '密码', 'password', form.hasPassword ? '已保存，留空不变' : 'UGOS 密码', 'password');
+
+      if (form.protocol === 'smb') {
+        var presets = row(panel, 'nas-share-presets');
+        ['Video', 'Movies', 'Media', 'home', '影视'].forEach(function (shareName) {
+          button(presets, 'nas-share:' + shareName, shareName, 'chip', function () {
+            form.share = shareName;
+            var elShare = panel.querySelector('[data-key="nas-field-share"]');
+            if (elShare) elShare.value = shareName;
+            toast('已填入共享文件夹：' + shareName);
+          });
+        });
+      }
+
+      var formActions = row(panel, 'actions');
+      var testBtn = button(formActions, 'nas-test', v.nasFormBusy ? '测试中…' : '测试连接', 'pill', function () { testNasForm(v); });
+      testBtn.disabled = !!v.nasFormBusy;
+      var saveBtn = button(formActions, 'nas-save', v.nasFormBusy ? '验证中…' : '保存并连接', 'pill primary', function () { saveNasForm(v); });
+      saveBtn.disabled = !!v.nasFormBusy;
+      button(formActions, 'nas-cancel', '取消', 'pill', function () {
+        v.nasMode = v.nasReturnMode || 'hub';
+        show();
+      });
+
+      if (v.nasFormMsg) append(panel, 'p', 'notice-inline', v.nasFormMsg);
+      if (v.nasFormError) append(panel, 'p', 'notice-inline', v.nasFormError).setAttribute('role', 'alert');
+
+      append(panel, 'div', 'nas-tip',
+        '绿联 NAS 开启提示：在 UGOS Pro / UGOS 中打开「控制面板 → 文件服务」，启用 WebDAV（推荐，默认端口 5005 / HTTPS 5006，可直接浏览所有共享文件夹）或 SMB（端口 445），并确保当前账号拥有对应影视目录的读取权限。');
+      return;
+    }
+
+    if (v.nasMode === 'browse') {
+      var activeCfg = v.nasList.find(function (c) { return c.id === v.activeNasId; }) || (v.browseData && v.browseData.nas);
+      var bHead = append(body, 'div', 'nas-head');
+      var bCopy = append(bHead, 'div', 'nas-head-copy');
+      append(bCopy, 'h1', 'page-title', activeCfg ? str(activeCfg.name) : '绿联 NAS');
+      append(bCopy, 'p', 'nas-subtitle', activeCfg
+        ? (str(activeCfg.protocolLabel) + ' · ' + str(activeCfg.host) + ':' + str(activeCfg.port) + (activeCfg.share ? ' · /' + activeCfg.share : ''))
+        : '本地局域网直连');
+      var bActions = row(bHead, 'nas-head-actions');
+      if (v.browsePath) {
+        button(bActions, 'nas-back-up', '返回上一级', 'pill primary', function () {
+          browseNas(v, v.activeNasId, str(v.browseData && v.browseData.parentPath));
+        });
+      }
+      button(bActions, 'nas-refresh', '刷新目录', 'pill chip', function () {
+        browseNas(v, v.activeNasId, v.browsePath || '');
+      });
+      if (activeCfg) {
+        button(bActions, 'nas-edit-active', '编辑连接', 'pill chip', function () {
+          openNasForm(v, activeCfg, 'browse');
+        });
+      }
+      button(bActions, 'nas-hub', '切换 / 管理 NAS', 'pill chip', function () {
+        v.nasMode = 'hub';
+        show('nas-open:0');
+      });
+
+      var crumb = append(body, 'div', 'nas-breadcrumb');
+      append(crumb, 'strong', '', activeCfg ? str(activeCfg.name) : '绿联 NAS');
+      append(crumb, 'span', '', ' / ' + (v.browsePath || '根目录'));
+
+      if (v.browseStatus === 'loading') {
+        stateBlock(body, '正在读取绿联 NAS 目录…', '局域网直连中，请稍候。', true);
+        return;
+      }
+      if (v.browseStatus === 'error') {
+        var errBox = stateBlock(body, '无法读取目录', v.browseError || '请检查绿联 NAS 是否在线。');
+        var errActs = row(errBox, 'actions');
+        button(errActs, 'nas-retry', '重试', 'pill primary', function () { browseNas(v, v.activeNasId, v.browsePath || ''); });
+        if (activeCfg) button(errActs, 'nas-retry-edit', '修改配置', 'pill', function () { openNasForm(v, activeCfg, 'browse'); });
+        return;
+      }
+
+      var folders = array(v.browseData && v.browseData.folders);
+      var videos = array(v.browseData && v.browseData.videos);
+
+      if (!folders.length && !videos.length) {
+        stateBlock(body, '此目录下暂无文件夹或视频', '支持 MP4 / MKV / MOV / TS / AVI / WebM 等常见影音格式，同目录海报与外挂字幕会自动匹配。');
+        return;
+      }
+
+      if (folders.length) {
+        var fSec = append(body, 'section', 'nas-section');
+        var fSecHead = append(fSec, 'div', 'nas-section-head');
+        append(fSecHead, 'h2', '', '文件夹');
+        append(fSecHead, 'span', 'quiet', folders.length + ' 项');
+        var dirGrid = row(fSec, 'nas-grid');
+        dirGrid.dataset.cols = '3';
+        folders.forEach(function (dir, idx) {
+          var cardEl = button(dirGrid, 'nas-dir:' + idx, '', 'nas-folder', function () {
+            browseNas(v, v.activeNasId, dir.path);
+          });
+          cardEl.appendChild(nasSvg('M3 6a2 2 0 0 1 2-2h4.4l2 2.4H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'));
+          var fBody = append(cardEl, 'div', 'nas-folder-body');
+          append(fBody, 'span', 'nas-card-title single-line', str(dir.name));
+          if (dir.modified) append(fBody, 'span', 'nas-card-meta single-line', str(dir.modified));
+        });
+      }
+
+      if (videos.length) {
+        var vSec = append(body, 'section', 'nas-section');
+        var vSecHead = append(vSec, 'div', 'nas-section-head');
+        append(vSecHead, 'h2', '', '视频');
+        append(vSecHead, 'span', 'quiet', videos.length + ' 个文件');
+        var vidGrid = row(vSec, 'nas-video-grid');
+        vidGrid.dataset.cols = '4';
+        videos.forEach(function (vid, idx) {
+          var cardEl = button(vidGrid, 'nas-vid:' + idx, '', 'card nas-video-card', function () {
+            playNasItem(v, vid);
+          });
+          var art = append(cardEl, 'span', 'art');
+          if (vid.poster) {
+            image(art, [vid.poster], idx < 8);
+          } else {
+            var ph = append(art, 'span', 'nas-placeholder');
+            ph.appendChild(nasSvg('M4 6h16v12H4z M10 9.5l5 2.5-5 2.5z'));
+            append(ph, 'span', 'quiet', str(vid.ext || 'VIDEO'));
+          }
+          if (vid.sizeText) append(art, 'span', 'badge', vid.sizeText);
+          if (vid.progressPct > 0) {
+            var prog = append(art, 'span', 'progress');
+            append(prog, 'b').style.width = vid.progressPct + '%';
+          }
+          append(cardEl, 'span', 'card-title single-line', str(vid.displayName || vid.name));
+          var badges = array(vid.badges);
+          var subs = array(vid.subs);
+          if (badges.length || subs.length || vid.progressPct > 0) {
+            var bWrap = append(cardEl, 'span', 'nas-badges');
+            if (vid.progressPct > 0) append(bWrap, 'span', 'nas-pill ugreen', '已看 ' + vid.progressPct + '%');
+            badges.slice(0, 3).forEach(function (b) { append(bWrap, 'span', 'nas-pill', b); });
+            if (subs.length) append(bWrap, 'span', 'nas-pill ugreen', '外挂字幕');
+          }
+        });
+      }
+      return;
+    }
+
+    /* Hub view */
+    var head = append(body, 'div', 'nas-head');
+    var copy = append(head, 'div', 'nas-head-copy');
+    append(copy, 'h1', 'page-title', '绿联 NAS');
+    append(copy, 'p', 'nas-subtitle', '局域网原盘直连 · 自动匹配海报与外挂字幕 · 支持 WebDAV 与 SMB');
+    var headActions = row(head, 'nas-head-actions');
+    var scanBtn = button(headActions, 'nas-scan', v.scanStatus === 'scanning' ? '正在扫描局域网…' : '扫描局域网绿联 NAS', 'pill primary', function () {
+      scanNasLan(v);
+    });
+    scanBtn.disabled = v.scanStatus === 'scanning';
+    button(headActions, 'nas-add', '＋ 手动添加连接', 'pill', function () { openNasForm(v, {}, 'hub'); });
+
+    if (v.nasList.length) {
+      var savedSec = append(body, 'section', 'nas-section');
+      var savedHead = append(savedSec, 'div', 'nas-section-head');
+      append(savedHead, 'h2', '', '已保存的绿联 NAS');
+      append(savedHead, 'span', 'quiet', v.nasList.length + ' 台设备');
+      var savedGrid = row(savedSec, 'nas-grid');
+      savedGrid.dataset.cols = '3';
+      v.nasList.forEach(function (cfg, idx) {
+        var box = button(savedGrid, 'nas-open:' + idx, '', 'nas-card', function () {
+          browseNas(v, cfg.id, '');
+        });
+        var top = append(box, 'div', 'nas-card-top');
+        append(top, 'span', 'nas-card-title single-line', str(cfg.name));
+        append(top, 'span', 'nas-pill ugreen', str(cfg.protocolLabel));
+        append(box, 'span', 'nas-card-meta single-line',
+          str(cfg.host) + ':' + str(cfg.port) + (cfg.share ? ' · 共享 /' + cfg.share : (cfg.basePath ? ' · /' + cfg.basePath : ' · 全部共享目录')));
+        var metaBadges = append(box, 'div', 'nas-badges');
+        if (cfg.username) append(metaBadges, 'span', 'nas-pill', '账号 ' + cfg.username);
+        append(metaBadges, 'span', 'nas-pill', '点击浏览目录');
+      });
+
+      var manageRow = row(savedSec, 'nas-card-actions');
+      v.nasList.forEach(function (cfg, idx) {
+        button(manageRow, 'nas-edit:' + idx, '编辑 · ' + str(cfg.name), 'chip', function () {
+          openNasForm(v, cfg, 'hub');
+        });
+        button(manageRow, 'nas-del:' + idx, '移除 · ' + str(cfg.name), 'chip', function () {
+          deleteNasConfig(v, cfg.id, cfg.name);
+        });
+      });
+    }
+
+    if (v.scanStatus === 'scanning') {
+      stateBlock(body, '正在扫描当前局域网…', '正在探测 5005 / 5006 (WebDAV)、445 (SMB) 与 9999 (UGOS Pro) 端口。', true);
+    } else if (v.scanStatus === 'error') {
+      stateBlock(body, '局域网扫描失败', v.scanError || '请检查 Wi-Fi / 以太网连接后重试，或点击右上角手动输入绿联 NAS IP。');
+    } else if (v.scanStatus === 'ready') {
+      var scanSec = append(body, 'section', 'nas-section');
+      var scanHead = append(scanSec, 'div', 'nas-section-head');
+      append(scanHead, 'h2', '', '局域网发现的设备');
+      append(scanHead, 'span', 'quiet', v.scanLocalIp ? '本机 IP ' + v.scanLocalIp : '');
+      if (!v.scanDevices.length) {
+        stateBlock(scanSec, '未自动发现开启 WebDAV / SMB 的设备',
+          '请确认绿联 NAS 与电视在同一局域网，并在「控制面板 → 文件服务」中开启 WebDAV (5005) 或 SMB (445)，也可点击「手动添加连接」输入 IP。');
+      } else {
+        var scanGrid = row(scanSec, 'nas-grid');
+        scanGrid.dataset.cols = '3';
+        v.scanDevices.forEach(function (dev, idx) {
+          var cardEl = button(scanGrid, 'nas-scan:' + idx, '', 'nas-card', function () {
+            openNasForm(v, {
+              name: dev.ugreen ? '绿联 NAS · ' + dev.ip : '绿联 NAS · ' + dev.ip,
+              host: dev.ip,
+              protocol: dev.preferredProtocol,
+              https: dev.preferredHttps === true,
+              port: dev.preferredPort
+            }, 'hub');
+          });
+          var top = append(cardEl, 'div', 'nas-card-top');
+          append(top, 'span', 'nas-card-title single-line', str(dev.name || dev.ip));
+          if (dev.ugreen) append(top, 'span', 'nas-pill ugreen', '绿联 UGOS');
+          append(cardEl, 'span', 'nas-card-meta', 'IP: ' + str(dev.ip));
+          var protos = append(cardEl, 'div', 'nas-badges');
+          array(dev.protocols).forEach(function (p) { append(protos, 'span', 'nas-pill', p); });
+        });
+      }
+    } else if (!v.nasList.length) {
+      stateBlock(body, '直连你的绿联 NAS 私人影院',
+        '在绿联 NAS（UGOS Pro / UGOS）中打开「控制面板 → 文件服务」，启用 WebDAV（端口 5005 / HTTPS 5006）或 SMB（端口 445），点击上方「扫描局域网绿联 NAS」或「手动添加连接」即可原画直连播放 4K HDR 视频与外挂字幕。');
     }
   }
 
@@ -1554,7 +2038,6 @@
   var settingsSections = {
     sources: '片单与播放源',
     live: '直播源管理',
-    danmaku: '弹幕设置',
     accounts: '网盘账号',
     appearance: '外观与主题色',
     advanced: '版本、缓存与高级设置'
@@ -1576,49 +2059,6 @@
     });
   }
 
-  function readDanmakuSettings(v) {
-    var ticket = v.danmakuTicket = (v.danmakuTicket || 0) + 1;
-    v.danmakuStatus = 'loading';
-    v.danmakuError = '';
-    request('danmakuGet', {}, function (data, error) {
-      if (ticket !== v.danmakuTicket) return;
-      v.danmakuStatus = error ? 'error' : 'ready';
-      v.danmakuError = error || '';
-      if (!error && data) {
-        v.danmaku = {
-          load: !!data.load,
-          auto: !!data.auto,
-          apiUrl: str(data.apiUrl),
-          usingBuiltIn: !!data.usingBuiltIn
-        };
-        v.danmakuDraft = v.danmaku.apiUrl;
-      }
-      if (view === v && v.section === 'danmaku') show();
-    });
-  }
-
-  function saveDanmakuSettings(v, patch, focusTarget) {
-    v.danmakuSaving = true;
-    request('danmakuSet', patch, function (data, error) {
-      v.danmakuSaving = false;
-      if (error) {
-        v.danmakuError = error;
-        toast(error);
-      } else if (data) {
-        v.danmakuError = '';
-        v.danmaku = {
-          load: !!data.load,
-          auto: !!data.auto,
-          apiUrl: str(data.apiUrl),
-          usingBuiltIn: !!data.usingBuiltIn
-        };
-        v.danmakuDraft = v.danmaku.apiUrl;
-        toast('弹幕设置已保存');
-      }
-      if (view === v && v.section === 'danmaku') show(focusTarget);
-    });
-  }
-
   function readSettings(v) {
     v.status = 'ready';
     v.section = v.section || 'sources';
@@ -1628,7 +2068,7 @@
     request('themeGet', {}, function (data, error) {
       if (ticket !== v.ticket || write !== themeWrite || themeSaving) return;
       v.themeError = error;
-      if (!error) { theme.apply(data); savedTheme = theme.current; }
+      if (!error) { theme.apply(data); savedTheme = theme.current; syncThemeToggle(); }
       if (view === v && v.section === 'appearance') show();
     });
   }
@@ -1679,11 +2119,31 @@
     node.hidden = release.available !== true;
   }
 
+  function syncThemeToggle() {
+    var btn = document.getElementById('nav-theme');
+    var label = document.getElementById('nav-theme-label');
+    var light = theme.current && theme.current.mode === 'light';
+    if (label) label.textContent = light ? '黑夜模式' : '明亮模式';
+    if (btn) btn.setAttribute('aria-label', light ? '切换为黑夜模式' : '切换为明亮模式');
+  }
+
+  function toggleThemeMode() {
+    var nextMode = theme.current && theme.current.mode === 'light' ? 'dark' : 'light';
+    var next = Object.assign({}, theme.current, { mode: nextMode });
+    themeWrite++;
+    theme.apply(next);
+    syncThemeToggle();
+    toast(nextMode === 'light' ? '已切换至明亮模式' : '已切换至黑夜模式');
+    if (view.kind === 'settings' && view.section === 'appearance') show();
+    if (!themeSaving) persistTheme();
+  }
+
   function saveTheme(v, changes) {
     var next = Object.assign({}, theme.current, changes);
     if (JSON.stringify(next) === JSON.stringify(theme.current)) return;
     themeWrite++;
     theme.apply(next);
+    syncThemeToggle();
     v.themeError = '';
     show();
     if (!themeSaving) persistTheme();
@@ -1697,6 +2157,7 @@
       if (!error) savedTheme = data;
       if (write !== themeWrite) { persistTheme(); return; }
       theme.apply(savedTheme);
+      syncThemeToggle();
       if (view.kind === 'settings' && view.section === 'appearance') { view.themeError = error; show(); }
       else if (error) toast(error);
     });
@@ -1762,7 +2223,7 @@
     var baseGroup = append(parent, 'section', 'settings-group');
     append(baseGroup, 'h2', 'settings-label', '显示模式');
     var modes = row(baseGroup, 'settings-options');
-    [['dark','深墨'],['light','暖纸']].forEach(function (pair) {
+    [['dark','黑夜模式'],['light','明亮模式']].forEach(function (pair) {
       selectMark(button(modes, 'theme:' + pair[0], pair[1], 'chip', function () { saveTheme(v, { mode: pair[0] }); }), current.mode === pair[0]);
     });
     append(baseGroup, 'h2', 'settings-label', '全局主题色');
@@ -1896,57 +2357,6 @@
           if (view === v && v.section === 'live') show('settings-open-live');
         });
       };
-    } else if (section === 'danmaku') {
-      var dm = v.danmaku || { load: true, auto: true, apiUrl: '', usingBuiltIn: true };
-      group = append(pane, 'section', 'settings-group');
-      append(group, 'h2', 'settings-label', '播放弹幕开关');
-      append(group, 'p', 'quiet settings-note', dm.usingBuiltIn
-        ? '当前引擎 · 内置多平台弹幕（腾讯视频 / 芒果TV / B站自动匹配，零配置可用）'
-        : ('当前引擎 · 自定义接口 ' + dm.apiUrl));
-      var dmToggleRow = row(group, 'settings-options');
-      selectMark(button(dmToggleRow, 'dm-load-on', '开启弹幕', 'chip', function () {
-        saveDanmakuSettings(v, { load: true }, 'dm-load-on');
-      }), dm.load);
-      selectMark(button(dmToggleRow, 'dm-load-off', '关闭弹幕', 'chip', function () {
-        saveDanmakuSettings(v, { load: false }, 'dm-load-off');
-      }), !dm.load);
-      append(group, 'h2', 'settings-label', '起播自动搜索弹幕');
-      var dmAutoRow = row(group, 'settings-options');
-      selectMark(button(dmAutoRow, 'dm-auto-on', '自动匹配', 'chip', function () {
-        saveDanmakuSettings(v, { auto: true }, 'dm-auto-on');
-      }), dm.auto);
-      selectMark(button(dmAutoRow, 'dm-auto-off', '手动选择', 'chip', function () {
-        saveDanmakuSettings(v, { auto: false }, 'dm-auto-off');
-      }), !dm.auto);
-      var apiGroup = append(pane, 'section', 'settings-group');
-      append(apiGroup, 'h2', 'settings-label', '自定义弹幕接口（可选）');
-      append(apiGroup, 'p', 'quiet settings-note', '留空即使用 TVPro 内置多平台弹幕引擎；也可填写自建 danmu_api 地址。');
-      var apiForm = append(apiGroup, 'form', 'settings-form');
-      var apiRow = row(apiForm, '');
-      var apiInput = append(apiRow, 'input', 'field');
-      apiInput.type = 'url';
-      apiInput.setAttribute('data-key', 'dm-api-input');
-      apiInput.placeholder = '留空使用内置多平台，或填写 https://...';
-      apiInput.value = v.danmakuDraft != null ? v.danmakuDraft : dm.apiUrl;
-      apiInput.oninput = function () { v.danmakuDraft = apiInput.value; };
-      var apiActions = row(apiForm, 'actions');
-      var saveApiBtn = button(apiActions, 'dm-api-save', '保存接口', 'pill primary', null);
-      saveApiBtn.type = 'submit';
-      apiForm.onsubmit = function (event) {
-        event.preventDefault();
-        var raw = str(v.danmakuDraft).trim();
-        if (raw && !webUrl(raw)) { toast('请输入完整的 HTTP/HTTPS 接口地址，或留空恢复内置'); focusKey('dm-api-input'); return; }
-        saveDanmakuSettings(v, { apiUrl: raw }, 'dm-api-save');
-      };
-      if (!dm.usingBuiltIn) {
-        button(apiActions, 'dm-api-reset', '恢复内置多平台', 'pill', function () {
-          v.danmakuDraft = '';
-          saveDanmakuSettings(v, { apiUrl: '' }, 'dm-api-save');
-        });
-      }
-      button(apiActions, 'dm-native-style', '外观与速度设置', 'pill', function () {
-        openNative('openFeature', { feature: 'danmakuSetting' }, function (error) { if (error) toast(error); });
-      });
     } else if (section === 'accounts') {
       group = append(pane, 'section', 'settings-group');
       append(group, 'p', 'quiet settings-note', '在王二小网盘配置中管理账号和授权。');
@@ -3171,7 +3581,9 @@
       var owner = node.closest('[data-row]') || node.parentElement;
       if (owner !== previous) {
         columns = owner.classList.contains('grid') ? (view.kind === 'category' ? 4 : 5) :
-          owner.classList.contains('line-grid') || owner.classList.contains('feature-grid') ? 4 :
+          owner.classList.contains('line-grid') || owner.classList.contains('feature-grid') || owner.classList.contains('nas-video-grid') ? 4 :
+          owner.classList.contains('nas-grid') ? (Number(owner.dataset.cols) || 3) :
+          owner.classList.contains('nas-form-grid') ? 2 :
           owner.classList.contains('episode-list') ? (Number(owner.dataset.cols) || 6) : Infinity;
         current = null;
         previous = owner;
@@ -3281,7 +3693,8 @@
         home: ['feature-main', 'retry-home', 'choose-source', 'nav-home'],
         detail: ['detail-main', 'choose-source', 'detail-back'],
         search: ['query', 'nav-search'],
-        more: ['feature:files', 'nav-more'],
+        nas: ['nas-open:0', 'nas-dir:0', 'nas-vid:0', 'nas-field-host', 'nas-scan', 'nas-back-up', 'nas-hub', 'nav-nas'],
+        more: ['feature:nas', 'feature:files', 'nav-more'],
         settings: ['settings:' + (v.section || 'sources'), 'nav-more'],
         library: ['library:' + v.section, 'library-back'],
         cast: ['tool-back'], files: ['open-files', 'tool-back'],
@@ -3326,6 +3739,7 @@
     if (v.kind === 'home') renderHome();
     else if (v.kind === 'category') renderCategory(v);
     else if (v.kind === 'search') renderSearch(v);
+    else if (v.kind === 'nas') renderNas(v);
     else if (v.kind === 'more') renderMore(v);
     else if (v.kind === 'settings') renderSettings(v);
     else if (v.kind === 'folder') renderFolder(v);
@@ -3379,6 +3793,7 @@
   }
 
   function openSidebarNav(id) {
+    if (id === 'theme') { toggleThemeMode(); return; }
     sidebarReturn = null;
     if (id === 'sources') { openDrawer(); return; }
     if (id === 'live') {
@@ -3618,6 +4033,22 @@
       view.confirmCache = false; show('cache-clear');
       return true;
     }
+    if (view.kind === 'nas') {
+      if (view.nasMode === 'form') {
+        view.nasMode = view.nasReturnMode || 'hub';
+        show();
+        return true;
+      }
+      if (view.nasMode === 'browse') {
+        if (view.browsePath) {
+          browseNas(view, view.activeNasId, str(view.browseData && view.browseData.parentPath));
+          return true;
+        }
+        view.nasMode = 'hub';
+        show('nas-open:0');
+        return true;
+      }
+    }
     if (!stack.length) return false;
     sidebarReturn = null;
     if (view.kind === 'detail') stopDiscovery();
@@ -3687,6 +4118,7 @@
         }
       }
       if (v.kind === 'library') { readLibrary(v); }
+      if (v.kind === 'nas' && v.nasMode === 'browse' && v.activeNasId) { browseNas(v, v.activeNasId, v.browsePath || ''); }
       if (!modal && !surface.contains(document.activeElement)) restoreFocus(v);
     }
     scheduleShelf();
@@ -3877,6 +4309,7 @@
   Array.prototype.forEach.call(topbar.querySelectorAll('.nav'), function (b) {
     b.onclick = function () { openSidebarNav(b.getAttribute('data-key').slice(4)); };
   });
+  syncThemeToggle();
   resetResources();
   syncRelease(false);
   readHero();

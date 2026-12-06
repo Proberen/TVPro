@@ -2,6 +2,7 @@ package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -14,6 +15,8 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
+import androidx.core.content.ContextCompat;
+import androidx.core.widget.ImageViewCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.RecyclerView;
@@ -30,6 +33,7 @@ import com.fongmi.android.tv.databinding.DialogDeviceBinding;
 import com.fongmi.android.tv.dlna.DLNACast;
 import com.fongmi.android.tv.dlna.DLNACastManager;
 import com.fongmi.android.tv.server.Server;
+import com.fongmi.android.tv.setting.TvProTheme;
 import com.fongmi.android.tv.ui.activity.ScanActivity;
 import com.fongmi.android.tv.ui.adapter.DeviceAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
@@ -108,11 +112,30 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     @Override
     protected void initView() {
-        binding.scan.setVisibility(fm ? View.VISIBLE : View.GONE);
+        applyGlassTheme();
+        binding.scan.setVisibility(fm && !com.fongmi.android.tv.utils.Util.isLeanback() ? View.VISIBLE : View.GONE);
+        if (binding.scan.getVisibility() != View.VISIBLE) binding.refresh.setNextFocusLeftId(binding.refresh.getId());
         DLNACastManager.get().init(requireActivity());
         DLNACastManager.get().setDeviceListener(this);
         setRecyclerView();
         getDevice();
+    }
+
+    private void applyGlassTheme() {
+        if (binding == null) return;
+        boolean light = TvProTheme.isLight(requireContext());
+        binding.getRoot().setBackgroundResource(light ? R.drawable.shape_player_child_sheet_panel_light : R.drawable.shape_player_child_sheet_panel);
+        binding.title.setTextColor(light ? 0xFF121826 : 0xFFF4F6FA);
+        binding.emptyHint.setTextColor(light ? 0xB8121826 : 0xB8F4F6FA);
+        int bgRes = light ? R.drawable.selector_control_sheet_button_light : R.drawable.selector_control_sheet_button;
+        ColorStateList tint = ContextCompat.getColorStateList(requireContext(),
+                light ? R.color.selector_tvpro_hud_text_light : R.color.selector_control_sheet_text);
+        binding.scan.setBackgroundResource(bgRes);
+        binding.refresh.setBackgroundResource(bgRes);
+        if (tint != null) {
+            ImageViewCompat.setImageTintList(binding.scan, tint);
+            ImageViewCompat.setImageTintList(binding.refresh, tint);
+        }
     }
 
     @Override
@@ -257,7 +280,9 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     private void setRecyclerVisible() {
         if (!isViewActive()) return;
-        binding.recycler.setVisibility(adapter.getItemCount() > 0 ? View.VISIBLE : View.GONE);
+        boolean hasDevices = adapter.getItemCount() > 0;
+        binding.recycler.setVisibility(hasDevices ? View.VISIBLE : View.GONE);
+        binding.emptyHint.setVisibility(hasDevices ? View.GONE : View.VISIBLE);
         syncSheetLayout();
     }
 
@@ -293,6 +318,7 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     public void onDeviceAdded(Device device) {
         if (!isViewActive()) return;
         binding.recycler.setVisibility(View.VISIBLE);
+        binding.emptyHint.setVisibility(View.GONE);
         adapter.sort(device, this::syncSheetLayout);
     }
 
@@ -306,6 +332,7 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     public void onFind(Device device) {
         if (!isViewActive()) return;
         binding.recycler.setVisibility(View.VISIBLE);
+        binding.emptyHint.setVisibility(View.GONE);
         adapter.sort(device, this::syncSheetLayout);
     }
 

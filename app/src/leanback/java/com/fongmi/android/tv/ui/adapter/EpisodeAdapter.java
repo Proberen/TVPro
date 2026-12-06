@@ -5,10 +5,13 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.databinding.AdapterEpisodeBinding;
+import com.fongmi.android.tv.setting.TvProTheme;
 import com.fongmi.android.tv.utils.EpisodeTitleCompact;
 import com.fongmi.android.tv.utils.ResUtil;
 
@@ -150,6 +153,10 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Episode item = mItems.get(position);
+        boolean light = TvProTheme.isLight(holder.itemView.getContext());
+        holder.binding.text.setBackgroundResource(light ? R.drawable.selector_control_sheet_button_light : R.drawable.selector_player_child_sheet_button);
+        holder.binding.text.setTextColor(ContextCompat.getColorStateList(holder.itemView.getContext(),
+                light ? R.color.selector_tvpro_hud_text_light : R.color.selector_control_sheet_text));
         holder.binding.text.getLayoutParams().width = getWidth();
         holder.binding.text.setNextFocusUpId(position < column && nextFocusUp != 0 ? nextFocusUp : View.NO_ID);
         holder.binding.text.setNextFocusDownId(position >= getItemCount() - column && nextFocusDown != 0 ? nextFocusDown : View.NO_ID);

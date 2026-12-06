@@ -4,12 +4,14 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_gravity="bottom"
-    android:background="@drawable/shape_controller"
+    android:background="@drawable/player_vod_hud_scrim"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:orientation="vertical"
-    android:paddingStart="24dp"
+    android:paddingStart="72dp"
     android:paddingTop="24dp"
-    android:paddingEnd="24dp"
-    android:paddingBottom="16dp">
+    android:paddingEnd="72dp"
+    android:paddingBottom="34dp">
 
     <include
         android:id="@+id/action"

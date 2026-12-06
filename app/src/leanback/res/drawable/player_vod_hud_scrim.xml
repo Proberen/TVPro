@@ -4,8 +4,8 @@
         <shape android:shape="rectangle">
             <gradient
                 android:angle="270"
-                android:endColor="#9A06080E"
-                android:startColor="#0006080E" />
+                android:endColor="#92050810"
+                android:startColor="#00050810" />
         </shape>
     </item>
     <item
@@ -14,14 +14,15 @@
         android:right="48dp"
         android:top="10dp">
         <shape android:shape="rectangle">
-            <corners android:radius="24dp" />
+            <corners android:radius="26dp" />
             <gradient
                 android:angle="270"
-                android:endColor="#C810141D"
-                android:startColor="#B41B2230" />
+                android:centerColor="#B6151C2A"
+                android:endColor="#C80D121C"
+                android:startColor="#A8202A3E" />
             <stroke
                 android:width="1dp"
-                android:color="@color/tvpro_player_border" />
+                android:color="#48FFFFFF" />
         </shape>
     </item>
     <item
@@ -30,13 +31,13 @@
         android:right="49dp"
         android:top="11dp">
         <shape android:shape="rectangle">
-            <corners android:radius="23dp" />
+            <corners android:radius="25dp" />
             <gradient
                 android:angle="270"
-                android:centerColor="#08FFFFFF"
-                android:centerY="0.28"
+                android:centerColor="#0EFFFFFF"
+                android:centerY="0.22"
                 android:endColor="#00FFFFFF"
-                android:startColor="#2CFFFFFF" />
+                android:startColor="#42FFFFFF" />
         </shape>
     </item>
 </layer-list>

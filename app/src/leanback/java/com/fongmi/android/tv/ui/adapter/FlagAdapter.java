@@ -5,12 +5,14 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.databinding.AdapterFlagBinding;
+import com.fongmi.android.tv.setting.TvProTheme;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -113,6 +115,10 @@ public class FlagAdapter extends RecyclerView.Adapter<FlagAdapter.ViewHolder> {
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Flag item = mItems.get(position);
+        boolean light = TvProTheme.isLight(holder.itemView.getContext());
+        holder.binding.text.setBackgroundResource(light ? R.drawable.selector_control_sheet_button_light : R.drawable.selector_player_child_sheet_button);
+        holder.binding.text.setTextColor(ContextCompat.getColorStateList(holder.itemView.getContext(),
+                light ? R.color.selector_tvpro_hud_text_light : R.color.selector_control_sheet_text));
         holder.binding.text.setText(item.getShow());
         holder.binding.text.setSelected(item.isSelected());
         holder.binding.text.setNextFocusDownId(nextFocusDown);

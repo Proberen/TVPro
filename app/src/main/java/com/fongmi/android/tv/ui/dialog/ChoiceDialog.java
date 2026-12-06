@@ -44,6 +44,7 @@ public final class ChoiceDialog extends DialogFragment {
     private int selected = -1;
     private boolean multi;
     private boolean playerPanel;
+    private boolean lightPlayerPanel;
     private boolean showCancel = true;
     private boolean dismissOnChoice = true;
     private OnChoice choice;
@@ -172,6 +173,7 @@ public final class ChoiceDialog extends DialogFragment {
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
         playerPanel = LightDialog.isPlayerPanel(requireActivity());
+        lightPlayerPanel = LightDialog.isLightPlayerPanel(requireActivity());
         Dialog dialog = new Dialog(requireContext());
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setContentView(createView(LayoutInflater.from(requireContext())));
@@ -203,14 +205,18 @@ public final class ChoiceDialog extends DialogFragment {
         if (showCancel && !multi && items != null && items.length > 0 && negative == null) negative = getString(R.string.dialog_negative);
         LinearLayout root = new LinearLayout(requireContext());
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundResource(playerPanel ? R.drawable.shape_player_child_sheet_panel : R.drawable.shape_shell_proxy_dialog);
+        root.setBackgroundResource(playerPanel
+                ? (lightPlayerPanel ? R.drawable.shape_player_child_sheet_panel_light : R.drawable.shape_player_child_sheet_panel)
+                : R.drawable.shape_shell_proxy_dialog);
         int vertical = dp(24);
         int horizontal = dp(actionCount() >= 3 ? 18 : 24);
         root.setPadding(horizontal, vertical, horizontal, vertical);
 
         MaterialTextView titleView = new MaterialTextView(requireContext());
         titleView.setText(title);
-        titleView.setTextColor(playerPanel ? LightDialog.PLAYER_TEXT : Color.parseColor("#202124"));
+        titleView.setTextColor(playerPanel
+                ? (lightPlayerPanel ? LightDialog.PLAYER_LIGHT_TEXT : LightDialog.PLAYER_TEXT)
+                : Color.parseColor("#202124"));
         titleView.setTextSize(playerPanel ? 20 : 18);
         titleView.setGravity(Gravity.CENTER_VERTICAL);
         titleView.setSingleLine(false);
@@ -225,7 +231,9 @@ public final class ChoiceDialog extends DialogFragment {
     private void addMessage(LinearLayout root) {
         MaterialTextView messageView = new MaterialTextView(requireContext());
         messageView.setText(message);
-        messageView.setTextColor(playerPanel ? LightDialog.PLAYER_MUTED : Color.parseColor("#5F6368"));
+        messageView.setTextColor(playerPanel
+                ? (lightPlayerPanel ? LightDialog.PLAYER_LIGHT_MUTED : LightDialog.PLAYER_MUTED)
+                : Color.parseColor("#5F6368"));
         messageView.setTextSize(14);
         messageView.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

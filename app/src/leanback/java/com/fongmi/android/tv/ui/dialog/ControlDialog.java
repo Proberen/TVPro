@@ -32,6 +32,8 @@ import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.lut.LutPreset;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.setting.TvProTheme;
+import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.ui.adapter.ParseAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.ResUtil;
@@ -144,6 +146,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         binding.ending.setText(parent.control.action.ending.getText());
         binding.opening.setText(parent.control.action.opening.getText());
         binding.repeat.setSelected(parent.control.action.repeat.isSelected());
+        binding.autoResume.setSelected(PlayerSetting.isAutoResume());
         binding.karaoke.setSelected(PlayerSetting.isKaraokeMode());
         binding.immersiveAudio.setSelected(PlayerSetting.isImmersiveAudioMode());
         setKaraokeVisible();
@@ -162,9 +165,35 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         binding.speedSection.setVisibility(speedOnly || (!compactHud && parent.control.action.speed.getVisibility() == View.VISIBLE) ? View.VISIBLE : View.GONE);
         binding.cast.setVisibility(parent.control.action.cast.getVisibility());
         binding.fullscreen.setVisibility(parent.control.action.fullscreen.getVisibility());
-        binding.panDiagnostic.setVisibility(parent.control.action.panDiagnostic.getVisibility());
+        binding.panDiagnostic.setVisibility(View.GONE);
         binding.playParams.setVisibility(parent.control.action.playParams.getVisibility());
-        binding.capability.setVisibility(parent.control.action.codecCapability.getVisibility());
+        binding.capability.setVisibility(View.GONE);
+        binding.lut.setVisibility(View.GONE);
+        binding.episodeColumnText.setVisibility(View.GONE);
+        binding.episodeColumnRow.setVisibility(View.GONE);
+        applyGlassTheme();
+    }
+
+    private void applyGlassTheme() {
+        boolean light = TvProTheme.isLight(requireContext());
+        binding.getRoot().setBackgroundResource(light ? R.drawable.shape_dialog_control_glass_panel_light : R.drawable.shape_dialog_control_glass_panel);
+        int pillBg = light ? R.drawable.selector_control_sheet_button_light : R.drawable.selector_control_sheet_button;
+        android.content.res.ColorStateList pillText = androidx.core.content.ContextCompat.getColorStateList(requireContext(), light ? R.color.selector_tvpro_hud_text_light : R.color.selector_control_sheet_text);
+        int titleColor = light ? 0x99121826 : 0xB8FFFFFF;
+        applyGroupTheme(binding.controlScroll, pillBg, pillText, titleColor);
+    }
+
+    private void applyGroupTheme(View view, int pillBg, android.content.res.ColorStateList pillText, int titleColor) {
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) applyGroupTheme(group.getChildAt(i), pillBg, pillText, titleColor);
+        } else if (view instanceof TextView tv) {
+            if (tv.isFocusable() || tv.isClickable()) {
+                tv.setBackgroundResource(pillBg);
+                if (pillText != null) tv.setTextColor(pillText);
+            } else {
+                tv.setTextColor(titleColor);
+            }
+        }
     }
 
     private void setControlPadding() {
@@ -200,6 +229,12 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
             if (activity instanceof Listener listener) listener.onDanmakuPanel();
         }));
         binding.repeat.setOnClickListener(v -> active(binding.repeat, parent.control.action.repeat));
+        binding.autoResume.setOnClickListener(v -> {
+            boolean next = !PlayerSetting.isAutoResume();
+            PlayerSetting.putAutoResume(next);
+            binding.autoResume.setSelected(next);
+            com.fongmi.android.tv.utils.Notify.show(next ? "已开启自动续播（断点记忆与连播下集）" : "已关闭自动续播");
+        });
         binding.decode.setOnClickListener(v -> click(binding.decode, parent.control.action.decode));
         binding.lut.setOnClickListener(v -> dismiss(parent.control.action.lut));
         binding.ending.setOnClickListener(v -> click(binding.ending, parent.control.action.ending));
@@ -219,7 +254,8 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
 
     private void bindRemoteFocus() {
         List<View> views = Arrays.asList(
-                binding.fullscreen, binding.lut, binding.reset, binding.repeat, binding.timer, binding.karaoke,
+                binding.fullscreen, binding.lut, binding.reset, binding.repeat, binding.autoResume, binding.timer, binding.karaoke,
+                binding.cast, binding.advanced, binding.playParams, binding.capability,
                 binding.player, binding.decode, binding.opening, binding.ending, binding.immersiveAudio,
                 binding.panDiagnostic,
                 binding.text, binding.audio, binding.video, binding.danmaku, binding.title,
@@ -265,6 +301,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
 
     private void dismissAndRun(java.util.function.Consumer<FragmentActivity> action) {
         FragmentActivity activity = getActivity();
+        if (activity instanceof VideoActivity videoActivity) videoActivity.suppressDialogReturnFocus();
         dismissAllowingStateLoss();
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         App.post(() -> {
@@ -280,6 +317,7 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         FragmentActivity activity = getActivity();
         PlayerManager current = player;
         if (activity == null || current == null) return;
+        if (activity instanceof VideoActivity videoActivity) videoActivity.suppressDialogReturnFocus();
         dismissAllowingStateLoss();
         App.post(() -> PanNetworkDiagnosticDialog.show(activity, current), 140);
     }
@@ -363,9 +401,8 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         binding.episodeColumn1.setSelected(column == 1);
         binding.episodeColumn2.setSelected(column == 2);
         binding.compactEpisodeTitle.setSelected(Setting.isCompactEpisodeTitle());
-        boolean visible = parent.control.action.episodes.getVisibility() == View.VISIBLE;
-        binding.episodeColumnText.setVisibility(visible ? View.VISIBLE : View.GONE);
-        binding.episodeColumnRow.setVisibility(visible ? View.VISIBLE : View.GONE);
+        binding.episodeColumnText.setVisibility(View.GONE);
+        binding.episodeColumnRow.setVisibility(View.GONE);
     }
 
     private void setCompactEpisodeTitle() {
@@ -391,7 +428,9 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
     }
 
     private void dismiss(View view) {
-        dismiss();
+        FragmentActivity activity = getActivity();
+        if (activity instanceof VideoActivity videoActivity) videoActivity.suppressDialogReturnFocus();
+        dismissAllowingStateLoss();
         view.post(view::performClick);
     }
 
@@ -404,11 +443,11 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
         setLut();
         setEpisodeColumn();
         binding.decode.setVisibility(parent.control.action.decode.getVisibility());
-        binding.danmaku.setVisibility(isCompactPrimaryHud() ? View.GONE : parent.control.action.danmaku.getVisibility());
+        binding.danmaku.setVisibility(View.GONE);
         setKaraokeVisible();
         setImmersiveAudioVisible();
         binding.player.setVisibility(parent.control.action.player.getVisibility());
-        binding.lut.setVisibility(parent.control.action.lut.getVisibility());
+        binding.lut.setVisibility(View.GONE);
         binding.reset.setVisibility(parent.control.action.reset.getVisibility());
         binding.repeat.setVisibility(parent.control.action.repeat.getVisibility());
         binding.opening.setVisibility(parent.control.action.opening.getVisibility());
@@ -427,12 +466,11 @@ public class ControlDialog extends BaseBottomSheetDialog implements ParseAdapter
     }
 
     public void setTrackVisible() {
-        boolean compact = isCompactPrimaryHud();
-        binding.text.setVisibility(compact ? View.GONE : parent.control.action.text.getVisibility());
-        binding.audio.setVisibility(compact ? View.GONE : parent.control.action.audio.getVisibility());
-        binding.danmaku.setVisibility(compact ? View.GONE : parent.control.action.danmaku.getVisibility());
+        binding.text.setVisibility(parent.control.action.text.getVisibility());
+        binding.audio.setVisibility(parent.control.action.audio.getVisibility());
+        binding.danmaku.setVisibility(View.GONE);
         binding.video.setVisibility(parent.control.action.video.getVisibility());
-        boolean visible = binding.text.getVisibility() != View.GONE || binding.audio.getVisibility() != View.GONE || binding.video.getVisibility() != View.GONE || binding.title.getVisibility() != View.GONE || binding.danmaku.getVisibility() != View.GONE;
+        boolean visible = binding.text.getVisibility() != View.GONE || binding.audio.getVisibility() != View.GONE || binding.video.getVisibility() != View.GONE || binding.title.getVisibility() != View.GONE;
         binding.trackText.setVisibility(visible ? View.VISIBLE : View.GONE);
         binding.trackRow.setVisibility(visible ? View.VISIBLE : View.GONE);
     }

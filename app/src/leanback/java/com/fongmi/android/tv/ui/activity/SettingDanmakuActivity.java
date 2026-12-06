@@ -28,7 +28,6 @@ public class SettingDanmakuActivity extends BaseActivity implements DanmakuListe
     }
 
     private String getApiStatus() {
-        if (DanmakuSetting.isUsingBuiltInApi()) return "内置多平台";
         return getString(TextUtils.isEmpty(DanmakuSetting.getEffectiveApiUrl()) ? R.string.none : R.string.yes);
     }
 
@@ -56,10 +55,8 @@ public class SettingDanmakuActivity extends BaseActivity implements DanmakuListe
     }
 
     private void setDanmakuLoad(View view) {
-        boolean next = !DanmakuSetting.isLoad();
-        DanmakuSetting.putLoad(next);
-        DanmakuSetting.putShow(next);
-        mBinding.danmakuLoadText.setText(getSwitch(next));
+        DanmakuSetting.putLoad(!DanmakuSetting.isLoad());
+        mBinding.danmakuLoadText.setText(getSwitch(DanmakuSetting.isLoad()));
         updateApiVisibility();
     }
 

@@ -330,6 +330,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private View mFocus1;
     private View mFocus2;
     private View mDialogReturnFocus;
+    private Runnable mReturnFocusRunnable;
     private Result mPendingDetail;
     private Result mPendingPlayer;
     private String mContextWallUrl;
@@ -338,6 +339,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private long detailStartTime;
     private long playerStartTime;
     private long mInitialPlaybackPosition = C.TIME_UNSET;
+    private String mLastResumeToastEpisode = "";
     private long mSelectedPosition = -1;
     private AlertDialog mPlaybackErrorDialog;
     private boolean pendingLutImport;
@@ -519,6 +521,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     private boolean isDirectPlayback() {
         return getIntent().hasExtra(SHELF_DIRECT);
+    }
+
+    private boolean isNasPlayback() {
+        return "ugreen_nas".equals(getKey());
     }
 
     private int playbackCid() {
@@ -972,7 +978,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void setVideoView() {
-        mBinding.control.action.danmaku.setVisibility(View.VISIBLE);
+        mBinding.control.action.danmaku.setVisibility(View.GONE);
         mBinding.control.action.reset.setText(ResUtil.getStringArray(R.array.select_reset)[Setting.getReset()]);
         mBinding.control.action.karaoke.setVisibility(View.GONE);
         updateImmersiveAudioAction();
@@ -1014,9 +1020,9 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private void groupLibraryActions() {
         var action = mBinding.control.action;
         // Keep each control's native availability and listeners for the settings sheet.
-        List<View> secondary = List.of(action.reset, action.fullscreen, action.player, action.decode, action.playParams,
+        List<View> secondary = List.of(action.prev, action.reset, action.fullscreen, action.player, action.decode, action.playParams,
                 action.panDiagnostic, action.codecCapability, action.scale, action.lut, action.karaoke, action.immersiveAudio,
-                action.video, action.opening, action.ending, action.title, action.cast, action.timer, action.repeat);
+                action.text, action.audio, action.video, action.opening, action.ending, action.danmaku, action.title, action.cast, action.timer, action.repeat);
         action.container.removeView(action.qualityOptions);
         action.container.addView(action.qualityOptions, action.container.indexOfChild(action.video));
         for (int i = action.container.getChildCount() - 1; i >= 0; i--) {
@@ -1042,28 +1048,39 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             action.text.setDownListener(compact ? null : this::onSubtitleClick);
         }
         action.qualityOptions.setVisibility(compact && hasQualityOptions() && PlayerButtonSetting.isVisible(PlayerButtonSetting.VIDEO) ? View.VISIBLE : View.GONE);
-        action.danmaku.setSelected(DanmakuSetting.isLoad() && DanmakuSetting.isShow());
+        action.danmaku.setVisibility(View.GONE);
+        if (isNasPlayback()) action.change2.setVisibility(View.GONE);
         int position = mEpisodeAdapter.getSelectedPosition();
         boolean previous = position > 0;
         boolean next = position >= 0 && position + 1 < mEpisodeAdapter.getItemCount();
         boolean reverse = mHistory != null && mHistory.isRevPlay();
-        action.prev.setVisibility((!compact || (reverse ? next : previous)) && PlayerButtonSetting.isVisible(PlayerButtonSetting.PREV) ? View.VISIBLE : View.GONE);
+        action.prev.setVisibility(!compact && PlayerButtonSetting.isVisible(PlayerButtonSetting.PREV) ? View.VISIBLE : View.GONE);
         action.next.setVisibility((!compact || (reverse ? previous : next)) && PlayerButtonSetting.isVisible(PlayerButtonSetting.NEXT) ? View.VISIBLE : View.GONE);
-        action.next.setNextFocusLeftId(compact ? View.NO_ID : R.id.repeat);
         if (!compact) {
+            action.next.setNextFocusLeftId(R.id.repeat);
             mBinding.control.seek.findViewById(R.id.timeBar).setNextFocusUpId(R.id.next);
             return preferred;
         }
-        View first = action.moreControls;
+        List<View> visiblePills = new ArrayList<>();
         for (int i = 0; i < action.container.getChildCount(); i++) {
             View view = action.container.getChildAt(i);
-            if (view.getVisibility() == View.VISIBLE && view.isFocusable()) {
-                first = view;
-                break;
-            }
+            if (view.getVisibility() == View.VISIBLE && view.isFocusable()) visiblePills.add(view);
         }
-        mBinding.control.seek.findViewById(R.id.timeBar).setNextFocusUpId(first.getId());
-        return preferred.isShown() ? preferred : first;
+        View first = visiblePills.isEmpty() ? action.moreControls : visiblePills.get(0);
+        View last = visiblePills.isEmpty() ? action.moreControls : visiblePills.get(visiblePills.size() - 1);
+        for (int i = 0; i < visiblePills.size(); i++) {
+            View pill = visiblePills.get(i);
+            pill.setNextFocusLeftId(i == 0 ? pill.getId() : visiblePills.get(i - 1).getId());
+            pill.setNextFocusRightId(i == visiblePills.size() - 1 ? pill.getId() : visiblePills.get(i + 1).getId());
+            pill.setNextFocusUpId(pill.getId());
+            pill.setNextFocusDownId(R.id.timeBar);
+        }
+        View timeBar = mBinding.control.seek.findViewById(R.id.timeBar);
+        if (timeBar != null) {
+            timeBar.setNextFocusUpId(first.getId());
+            timeBar.setNextFocusDownId(R.id.timeBar);
+        }
+        return preferred != null && preferred.isShown() && visiblePills.contains(preferred) ? preferred : first;
     }
 
     private void refreshVisibleLibraryControls() {
@@ -1491,9 +1508,6 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         }
         startPlayer(getHistoryKey(), result, isUseParse(), getSite().getTimeout(), metadata, mInitialPlaybackPosition);
         SpiderDebug.log("video-flow", "startPlayer return cost=%dms sincePlayerStart=%dms", System.currentTimeMillis() - start, System.currentTimeMillis() - playerStartTime);
-        if (DanmakuApi.canAutoSearch(siteDanmakus)) DanmakuApi.searchAll(mHistory.getVodName(), getEpisode().getName(), items -> {
-            if (!isFinishing() && !isDestroyed() && service() != null && !items.isEmpty()) player().setDanmakuCandidates(items);
-        });
     }
 
     private void recordDetailHealth(Result result, long cost) {
@@ -3781,6 +3795,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         long position = player().getPosition();
         long duration = player().getDuration();
         if (player().canSetOpening(position, duration)) setOpening(position);
+        else Notify.show("请先定位到片头位置再设置");
     }
 
     private void onOpeningAdd() {
@@ -3800,6 +3815,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         long position = player().getPosition();
         long duration = player().getDuration();
         if (player().canSetEnding(position, duration)) setEnding(duration - position);
+        else Notify.show("请先定位到片尾位置再设置");
     }
 
     private void onEndingAdd() {
@@ -3983,6 +3999,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             focusAudioStageDefault();
             return;
         }
+        applyHudTheme();
         showTopInfo();
         setPlayParamsState();
         syncHudTitle(mBinding.widget.title.getText());
@@ -4260,6 +4277,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             mHistory.setCreateTime(System.currentTimeMillis());
         }
         if (exit && service() != null) PlaybackEventCollector.get().onStop(player());
+        persistNasProgressIfNeeded(false);
+        if (isNasPlayback()) return;
         if (!canSavePlaybackHistory(mHistory)) return;
         History history = mHistory.copy();
         boolean mergeByTitle = !getIntent().hasExtra(SHELF_CONFIG);
@@ -4272,8 +4291,19 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     private void syncHistory() {
         if (mSwitch != null || mHistory == null || Setting.isIncognito()) return;
+        persistNasProgressIfNeeded(false);
+        if (isNasPlayback()) return;
         History history = mHistory.copy();
         persistHistory(history::save);
+    }
+
+    private void persistNasProgressIfNeeded(boolean completed) {
+        if (!isNasPlayback() || mHistory == null) return;
+        String url = mHistory.getEpisodeUrl();
+        if (TextUtils.isEmpty(url)) return;
+        long pos = completed ? 0L : Math.max(0L, mHistory.getPosition());
+        long dur = Math.max(0L, mHistory.getDuration());
+        com.fongmi.android.tv.nas.UgreenNasStore.saveProgressForStreamUrl(url, pos, dur);
     }
 
     private void persistHistory(Runnable write) {
@@ -6100,6 +6130,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
                 player().reset();
                 break;
             case Player.STATE_ENDED:
+                if (isNasPlayback()) persistNasProgressIfNeeded(true);
                 if (getIntent().hasExtra(SHELF_CONFIG) && mHistory != null && isOwner() && !hasDiscNavigationTimeline()) {
                     long duration = player().getDuration();
                     if (duration > 0) {
@@ -6137,32 +6168,29 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     private void syncHudTitle(@Nullable CharSequence title) {
         if (mBinding == null) return;
-        mBinding.widget.title.setText(title);
+        CharSequence display = title;
+        if (title != null) {
+            String raw = title.toString();
+            int sep = raw.indexOf(" : ");
+            if (sep > 0 && raw.substring(0, sep).trim().equals(raw.substring(sep + 3).trim())) {
+                display = raw.substring(0, sep).trim();
+            }
+        }
+        mBinding.widget.title.setText(display);
         if (mBinding.control.hudTitle != null) {
-            mBinding.control.hudTitle.setText(title);
+            mBinding.control.hudTitle.setText(display);
             mBinding.control.hudTitle.setSelected(true);
         }
     }
 
     private void adjustHudActionRowWidth() {
         if (mBinding == null || mBinding.control.headerRow == null) return;
-        mBinding.control.headerRow.post(() -> {
-            if (mBinding == null || isFinishing() || isDestroyed()) return;
-            int rowWidth = mBinding.control.headerRow.getWidth();
-            if (rowWidth <= 0) return;
-            View actionRoot = mBinding.control.action.getRoot();
-            View container = mBinding.control.action.container;
-            container.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            int maxActionWidth = Math.round(rowWidth * 0.65f);
-            int targetWidth = container.getMeasuredWidth() > maxActionWidth
-                    ? maxActionWidth : ViewGroup.LayoutParams.WRAP_CONTENT;
-            ViewGroup.LayoutParams lp = actionRoot.getLayoutParams();
-            if (lp != null && lp.width != targetWidth) {
-                lp.width = targetWidth;
-                actionRoot.setLayoutParams(lp);
-            }
-        });
+        View actionRoot = mBinding.control.action.getRoot();
+        ViewGroup.LayoutParams lp = actionRoot.getLayoutParams();
+        if (lp != null && lp.width != ViewGroup.LayoutParams.MATCH_PARENT) {
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            actionRoot.setLayoutParams(lp);
+        }
     }
 
     private void updateHudMediaBadges() {
@@ -6362,6 +6390,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (mHistory == null || hasDiscMenu()) return;
         long position = resolveInitialPlaybackPosition();
         if (position <= 0) return;
+        maybeNotifyAutoResume(position);
         if (mInitialPlaybackPosition == position) {
             SpiderDebug.log("video-flow", "skip duplicate restore seek position=%d key=%s", position, getHistoryKey());
             mInitialPlaybackPosition = C.TIME_UNSET;
@@ -6373,6 +6402,15 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mInitialPlaybackPosition = C.TIME_UNSET;
     }
 
+    private void maybeNotifyAutoResume(long position) {
+        if (!PlayerSetting.isAutoResume() || mHistory == null || position < 3000L) return;
+        if (mHistory.getPosition() < 3000L || position != mHistory.getPosition()) return;
+        String epKey = mHistory.getKey() + "|" + mHistory.getVodRemarks();
+        if (epKey.equals(mLastResumeToastEpisode)) return;
+        mLastResumeToastEpisode = epKey;
+        Notify.show("已从 " + Util.timeMs(position) + " 自动续播");
+    }
+
     private long resolveInitialPlaybackPosition() {
         if (mHistory == null) return C.TIME_UNSET;
         if (mHistory.isNearEnding() && (!getIntent().hasExtra(SHELF_CONFIG) || LibraryEpisodes.complete(mHistory))) {
@@ -6380,12 +6418,23 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             mHistory.resetPlaybackPosition();
             syncHistory();
         }
-        long position = Math.max(mHistory.getOpening(), mHistory.getPosition());
+        long savedPos = PlayerSetting.isAutoResume() ? mHistory.getPosition() : C.TIME_UNSET;
+        long position = Math.max(mHistory.getOpening(), savedPos);
         return position > 0 ? position : C.TIME_UNSET;
     }
 
     private void checkEnded(boolean notify) {
         if (showKaraokeResultIfNeeded(() -> checkNext(notify))) return;
+        if (!PlayerSetting.isAutoResume()) {
+            if (notify) Notify.show("本集已播完（自动续播已关闭）");
+            return;
+        }
+        if (hasNextEpisode()) {
+            Episode nextEp = mHistory.isRevPlay() ? mEpisodeAdapter.getPrev() : mEpisodeAdapter.getNext();
+            if (nextEp != null && !TextUtils.isEmpty(nextEp.getDisplayName())) {
+                Notify.show("自动续播下一集：" + nextEp.getDisplayName());
+            }
+        }
         checkNext(notify);
     }
 
@@ -6588,23 +6637,75 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         return fullscreen;
     }
 
+    private void applyHudTheme() {
+        if (mBinding == null) return;
+        boolean light = com.fongmi.android.tv.setting.TvProTheme.isLight(this);
+        mBinding.control.getRoot().setBackgroundResource(light ? R.drawable.player_vod_hud_scrim_light : R.drawable.player_vod_hud_scrim);
+        if (mBinding.control.hudTitle != null) mBinding.control.hudTitle.setTextColor(light ? 0xF5101522 : 0xF8FFFFFF);
+        mBinding.control.seek.applyTheme(light);
+        TextView videoBadge = mBinding.control.seek.findViewById(R.id.hudVideoSpec);
+        TextView audioBadge = mBinding.control.seek.findViewById(R.id.hudAudioSpec);
+        int badgeBg = light ? R.drawable.shape_player_spec_badge_light : R.drawable.shape_player_spec_badge;
+        int badgeText = light ? 0xCC121826 : 0xD8FFFFFF;
+        if (videoBadge != null) { videoBadge.setBackgroundResource(badgeBg); videoBadge.setTextColor(badgeText); }
+        if (audioBadge != null) { audioBadge.setBackgroundResource(badgeBg); audioBadge.setTextColor(badgeText); }
+        int pillBg = light ? R.drawable.selector_tvpro_hud_action_light : R.drawable.selector_tvpro_hud_action;
+        ColorStateList pillText = ContextCompat.getColorStateList(this, light ? R.color.selector_tvpro_hud_text_light : R.color.selector_tvpro_hud_text);
+        ViewGroup container = mBinding.control.action.container;
+        for (int i = 0; i < container.getChildCount(); i++) {
+            View child = container.getChildAt(i);
+            if (child instanceof TextView tv) {
+                tv.setBackgroundResource(pillBg);
+                if (pillText != null) {
+                    tv.setTextColor(pillText);
+                    androidx.core.widget.TextViewCompat.setCompoundDrawableTintList(tv, pillText);
+                }
+            }
+        }
+    }
+
     private void setFullscreen(boolean fullscreen) {
         this.fullscreen = fullscreen;
+        mBinding.video.setFocusable(!fullscreen);
+        mBinding.video.setFocusableInTouchMode(!fullscreen);
         mBinding.control.action.fullscreen.setVisibility(fullscreen ? View.GONE : View.VISIBLE);
         mBinding.control.action.fullscreen.setText(R.string.play_fullscreen);
         applyActionButtonVisibility();
     }
 
+    public void suppressDialogReturnFocus() {
+        mDialogReturnFocus = null;
+        if (mReturnFocusRunnable != null) {
+            App.removeCallbacks(mReturnFocusRunnable);
+            mReturnFocusRunnable = null;
+        }
+    }
+
+    private boolean hasVisibleChildDialog() {
+        if (mLineDialog != null && mLineDialog.isShowing()) return true;
+        if (mPlaybackErrorDialog != null && mPlaybackErrorDialog.isShowing()) return true;
+        for (androidx.fragment.app.Fragment f : getSupportFragmentManager().getFragments()) {
+            if (f instanceof androidx.fragment.app.DialogFragment df && df.getDialog() != null && df.getDialog().isShowing()) return true;
+        }
+        return false;
+    }
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (mReturnFocusRunnable != null) {
+            App.removeCallbacks(mReturnFocusRunnable);
+            mReturnFocusRunnable = null;
+        }
         if (!hasFocus || mDialogReturnFocus == null) return;
         View target = mDialogReturnFocus;
         mDialogReturnFocus = null;
-        App.post(() -> {
-            if (isFinishing() || isDestroyed() || !isFullscreen() || !hasWindowFocus() || service() == null || isVisible(mBinding.lutQuick)) return;
+        mReturnFocusRunnable = () -> {
+            mReturnFocusRunnable = null;
+            if (isFinishing() || isDestroyed() || !isFullscreen() || !hasWindowFocus() || service() == null || isVisible(mBinding.lutQuick) || hasVisibleChildDialog()) return;
             showControl(target);
-        }, 120);
+        };
+        App.post(mReturnFocusRunnable, 140);
     }
 
     private boolean isInitAuto() {
@@ -6749,8 +6850,16 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (KeyUtil.isActionUp(event) && KeyUtil.isBackKey(event) && mBinding.lutQuick.hideIfVisible()) return true;
         if (isVisible(mBinding.lutQuick)) return dispatchLutQuickKey(event);
         if (isFullscreen() && KeyUtil.isMenuKey(event)) onToggle();
-        if (isVisible(mBinding.control.getRoot())) setR1Callback();
-        if (isVisible(mBinding.control.getRoot())) mFocus2 = getCurrentFocus();
+        if (isVisible(mBinding.control.getRoot())) {
+            setR1Callback();
+            View cur = getCurrentFocus();
+            if (cur != null && isChildOf((ViewGroup) mBinding.control.getRoot(), cur)) {
+                mFocus2 = cur;
+            } else if (KeyUtil.isActionDown(event) && (KeyUtil.isLeftKey(event) || KeyUtil.isRightKey(event) || KeyUtil.isUpKey(event) || KeyUtil.isDownKey(event) || KeyUtil.isEnterKey(event))) {
+                updateLibraryControls(getFocus2()).requestFocus();
+                return true;
+            }
+        }
         if (dispatchOpeningEndingAdjust(event)) return true;
         if (onEpisodeKey(event)) return true;
         if (mAudioStageVisible && isGone(mBinding.control.getRoot()) && dispatchAudioStageKey(event)) return true;
@@ -7184,6 +7293,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         DanmakuApi.cancel();
         dismissQuickSearchDialog();
         RefreshEvent.keep();
+        suppressDialogReturnFocus();
         App.removeCallbacks(mR1, mR2, mR3, mR4, mAudioRefreshLyricsRunnable, mApplyAudioBackgroundRunnable, mHideAudioFocusRunnable);
         stopAudioCoverRotation();
         if (mOsd != null) mOsd.release();

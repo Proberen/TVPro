@@ -37,10 +37,11 @@ public final class LineSwitchDialog extends Dialog {
         panel.setOrientation(LinearLayout.VERTICAL);
         int padding = ResUtil.dp2px(20);
         panel.setPadding(padding, padding, padding, padding);
-        panel.setBackgroundResource(R.drawable.shape_player_child_sheet_panel);
+        boolean light = com.fongmi.android.tv.setting.TvProTheme.isLight(activity);
+        panel.setBackgroundResource(light ? R.drawable.shape_player_child_sheet_panel_light : R.drawable.shape_player_child_sheet_panel);
         TextView title = new TextView(activity);
         title.setText("换源  ·  " + episode);
-        title.setTextColor(ContextCompat.getColor(activity, R.color.guanying_text));
+        title.setTextColor(light ? 0xF5101522 : ContextCompat.getColor(activity, R.color.guanying_text));
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setMaxLines(2);
@@ -105,7 +106,8 @@ public final class LineSwitchDialog extends Dialog {
         row.setFocusable(true);
         row.setSingleLine();
         row.setText(text);
-        row.setTextColor(ContextCompat.getColorStateList(getContext(), R.color.selector_control_sheet_text));
+        boolean light = com.fongmi.android.tv.setting.TvProTheme.isLight(getContext());
+        row.setTextColor(ContextCompat.getColorStateList(getContext(), light ? R.color.selector_tvpro_hud_text_light : R.color.selector_control_sheet_text));
         row.setEllipsize(TextUtils.TruncateAt.END);
         row.setTextSize(15);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -114,7 +116,7 @@ public final class LineSwitchDialog extends Dialog {
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, ResUtil.dp2px(46));
         size.topMargin = ResUtil.dp2px(8);
         row.setLayoutParams(size);
-        row.setBackgroundResource(R.drawable.selector_control_sheet_button);
+        row.setBackgroundResource(light ? R.drawable.selector_control_sheet_button_light : R.drawable.selector_control_sheet_button);
         row.setOnClickListener(v -> click.run());
         return row;
     }

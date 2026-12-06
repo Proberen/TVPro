@@ -89,7 +89,8 @@ public abstract class BaseBottomSheetDialog extends BottomSheetDialogFragment {
         FrameLayout sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
         if (sheet == null) return;
         sheet.setClickable(true);
-        sheet.setFocusable(true);
+        sheet.setFocusable(false);
+        sheet.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         if (transparent()) {
             int color = ResUtil.getColor(R.color.transparent);
             sheet.setBackgroundColor(color);

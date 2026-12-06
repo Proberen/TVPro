@@ -24,6 +24,7 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.databinding.DialogEpisodeListBinding;
+import com.fongmi.android.tv.setting.TvProTheme;
 import com.fongmi.android.tv.ui.adapter.ArrayAdapter;
 import com.fongmi.android.tv.ui.adapter.EpisodeAdapter;
 import com.fongmi.android.tv.ui.adapter.FlagAdapter;
@@ -88,6 +89,9 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
 
     @Override
     protected void initView() {
+        boolean light = TvProTheme.isLight(requireContext());
+        binding.getRoot().setBackgroundResource(light ? R.drawable.shape_player_child_sheet_panel_light : R.drawable.shape_player_child_sheet_panel);
+        binding.title.setTextColor(light ? 0xFF121826 : 0xFFF4F6FA);
         binding.getRoot().setClipToOutline(true);
         panelWidth = getPanelWidth();
         setRecyclerView();

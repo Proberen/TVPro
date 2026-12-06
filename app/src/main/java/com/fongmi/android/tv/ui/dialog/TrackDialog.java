@@ -3,6 +3,7 @@ package com.fongmi.android.tv.ui.dialog;
 import android.app.Activity;
 import android.content.Intent;
 import android.util.Log;
+import android.content.res.ColorStateList;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -11,6 +12,8 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+import androidx.core.widget.ImageViewCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.media3.common.C;
@@ -28,6 +31,7 @@ import com.fongmi.android.tv.bean.Track;
 import com.fongmi.android.tv.databinding.DialogTrackBinding;
 import com.fongmi.android.tv.player.PlayerHelper;
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.setting.TvProTheme;
 import com.fongmi.android.tv.ui.adapter.TrackAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.FileChooser;
@@ -94,11 +98,28 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
 
     @Override
     protected void initView() {
+        applyGlassTheme();
         binding.recycler.setItemAnimator(null);
         binding.recycler.setHasFixedSize(true);
         binding.recycler.setAdapter(adapter);
         binding.recycler.addItemDecoration(new SpaceItemDecoration(1, 16));
         refreshTrackList();
+    }
+
+    private void applyGlassTheme() {
+        if (binding == null || !Util.isLeanback()) return;
+        boolean light = TvProTheme.isLight(requireContext());
+        binding.getRoot().setBackgroundResource(light ? R.drawable.shape_player_child_sheet_panel_light : R.drawable.shape_player_child_sheet_panel);
+        binding.title.setTextColor(light ? 0xFF121826 : 0xFFF4F6FA);
+        int bgRes = light ? R.drawable.selector_control_sheet_button_light : R.drawable.selector_control_sheet_button;
+        ColorStateList textColors = ContextCompat.getColorStateList(requireContext(),
+                light ? R.color.selector_tvpro_hud_text_light : R.color.selector_control_sheet_text);
+        binding.secondary.setBackgroundResource(bgRes);
+        if (textColors != null) binding.secondary.setTextColor(textColors);
+        for (var btn : new android.widget.ImageView[]{binding.choose, binding.subtitle, binding.offset}) {
+            btn.setBackgroundResource(bgRes);
+            if (textColors != null) ImageViewCompat.setImageTintList(btn, textColors);
+        }
     }
 
     @Override
@@ -141,13 +162,40 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
         refreshTrackList();
     }
 
+    private boolean pausedForChooser;
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (binding != null && Util.isLeanback()) {
+            binding.recycler.post(() -> {
+                if (binding == null || !isAdded()) return;
+                View focused = binding.getRoot().findFocus();
+                if (focused != null && focused != binding.getRoot() && focused != binding.recycler && focused.isShown()) return;
+                int selected = Math.max(0, adapter.getSelected());
+                var holder = binding.recycler.findViewHolderForAdapterPosition(selected);
+                if (holder != null && holder.itemView.requestFocus()) return;
+                if (binding.choose.getVisibility() == View.VISIBLE && binding.choose.requestFocus()) return;
+                if (binding.offset.getVisibility() == View.VISIBLE) binding.offset.requestFocus();
+            });
+        }
+    }
+
     private void onOffset(View view) {
-        OffsetDialog.create().player(player).type(type).show(requireActivity());
+        FragmentActivity activity = getActivity();
+        PlayerManager current = player;
+        int trackType = type;
+        dismissAllowingStateLoss();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || current == null) return;
+        App.post(() -> {
+            if (!activity.isFinishing() && !activity.isDestroyed()) OffsetDialog.create().player(current).type(trackType).show(activity);
+        }, 70);
     }
 
     private void onChoose(View view) {
+        pausedForChooser = player.isPlaying();
         FileChooser.from(launcher).show(new String[]{MimeTypes.APPLICATION_SUBRIP, MimeTypes.TEXT_SSA, MimeTypes.TEXT_VTT, MimeTypes.APPLICATION_TTML, "audio/*", "text/*", "application/octet-stream"});
-        player.pause();
+        if (pausedForChooser) player.pause();
     }
 
     private void onSubtitle(View view) {
@@ -226,8 +274,14 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
     }
 
     private final ActivityResultLauncher<Intent> launcher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
-        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) return;
+        boolean resume = pausedForChooser;
+        pausedForChooser = false;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            if (resume && player != null) player.play();
+            return;
+        }
         player.setSub(Sub.from(FileChooser.getPathFromUri(result.getData().getData())));
+        if (resume && player != null) player.play();
         dismiss();
     });
 

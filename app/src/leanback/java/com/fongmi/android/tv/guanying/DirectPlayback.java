@@ -9,7 +9,9 @@ import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.nas.UgreenNasClient;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -83,6 +85,51 @@ public final class DirectPlayback {
         return data.toString().length() <= MAX_CHARS ? new DirectPlayback(data) : null;
     }
 
+    static DirectPlayback captureNas(String nasSiteKey, String siteName, String id, String flag,
+                                     String name, String poster, List<UgreenNasClient.VideoItem> videos) throws JSONException {
+        if (videos == null || videos.isEmpty()) return null;
+        JSONArray playlist = new JSONArray();
+        JSONObject subsByUrl = new JSONObject();
+        for (UgreenNasClient.VideoItem v : videos) {
+            if (v == null || v.streamUrl == null || !isLocalNasStreamUrl(v.streamUrl)) continue;
+            playlist.put(new JSONArray().put(v.displayName).put(v.streamUrl));
+            if (v.subs != null && !v.subs.isEmpty()) {
+                JSONArray subArr = new JSONArray();
+                for (UgreenNasClient.SubItem s : v.subs) {
+                    subArr.put(new JSONObject()
+                            .put("name", s.name)
+                            .put("url", s.url)
+                            .put("mime", s.mime));
+                }
+                subsByUrl.put(v.streamUrl, subArr);
+            }
+        }
+        if (playlist.length() == 0) return null;
+        JSONObject data = new JSONObject()
+                .put("nas", true)
+                .put("source", nasSiteKey)
+                .put("cid", 0)
+                .put("site", nasSiteKey)
+                .put("siteName", siteName)
+                .put("id", id)
+                .put("flag", flag)
+                .put("name", name)
+                .put("pic", poster == null ? "" : poster)
+                .put("headers", new JSONObject())
+                .put("episodes", playlist)
+                .put("subs", subsByUrl);
+        return new DirectPlayback(data);
+    }
+
+    private static boolean isLocalNasStreamUrl(String raw) {
+        if (raw == null) return false;
+        HttpUrl url = HttpUrl.parse(raw);
+        return url != null
+                && "http".equals(url.scheme())
+                && "127.0.0.1".equals(url.host())
+                && url.encodedPath().startsWith("/nas/stream");
+    }
+
     private static SharedPreferences disk() {
         return App.get().getSharedPreferences("guanying_direct_playback", Context.MODE_PRIVATE);
     }
@@ -102,6 +149,7 @@ public final class DirectPlayback {
     }
 
     boolean publicPlaylist() throws JSONException {
+        if (data.optBoolean("nas")) return false;
         JSONObject headers = data.getJSONObject("headers");
         for (Iterator<String> it = headers.keys(); it.hasNext();) if (headers.getJSONObject(it.next()).length() > 0) return false;
         String poster = data.optString("pic"), id = data.optString("id");
@@ -171,6 +219,28 @@ public final class DirectPlayback {
     }
 
     public Result player(String flag, String url) throws Exception {
+        if (data.optBoolean("nas")) {
+            if (!data.getString("flag").equals(flag) || !isLocalNasStreamUrl(url) || !contains(url)) {
+                throw new IOException("绿联 NAS 文件列表已更新，请返回目录重新选择");
+            }
+            Result result = new Result();
+            result.setFlag(flag);
+            result.setKey(data.getString("site"));
+            result.setUrl(url);
+            result.setHeader(new HashMap<>());
+            result.setParse(0);
+            JSONObject subsByUrl = data.optJSONObject("subs");
+            if (subsByUrl != null && subsByUrl.has(url)) {
+                JSONArray subArr = subsByUrl.getJSONArray(url);
+                List<Sub> subs = new ArrayList<>(subArr.length());
+                for (int i = 0; i < subArr.length(); i++) {
+                    JSONObject s = subArr.getJSONObject(i);
+                    subs.add(Sub.create(s.optString("name"), s.optString("url"), "", s.optString("mime")));
+                }
+                if (!subs.isEmpty()) result.setSubs(subs);
+            }
+            return result;
+        }
         HttpUrl media = mediaUrl(url);
         if (!data.getString("flag").equals(flag) || media == null || !contains(url)) throw new IOException("直连线路没有所选剧集，请返回详情重新选择");
         JSONObject stored = data.getJSONObject("headers").getJSONObject(media.host());

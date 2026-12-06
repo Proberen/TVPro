@@ -2,14 +2,15 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
-            <corners android:radius="24dp" />
+            <corners android:radius="26dp" />
             <gradient
                 android:angle="270"
-                android:endColor="@color/tvpro_player_glass"
-                android:startColor="@color/tvpro_player_raised" />
+                android:centerColor="#C4141B29"
+                android:endColor="#D60D121C"
+                android:startColor="#BA202A3E" />
             <stroke
                 android:width="1dp"
-                android:color="@color/tvpro_player_border" />
+                android:color="#4AFFFFFF" />
         </shape>
     </item>
     <item
@@ -18,13 +19,13 @@
         android:right="1dp"
         android:top="1dp">
         <shape android:shape="rectangle">
-            <corners android:radius="23dp" />
+            <corners android:radius="25dp" />
             <gradient
                 android:angle="270"
-                android:centerColor="#08FFFFFF"
-                android:centerY="0.24"
+                android:centerColor="#10FFFFFF"
+                android:centerY="0.22"
                 android:endColor="#00FFFFFF"
-                android:startColor="#30FFFFFF" />
+                android:startColor="#44FFFFFF" />
         </shape>
     </item>
 </layer-list>

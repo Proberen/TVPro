@@ -21,6 +21,7 @@
         android:paddingBottom="16dp">
 
         <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
@@ -68,6 +69,18 @@
             android:src="@drawable/ic_action_refresh" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
+
+    <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/emptyHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="24dp"
+        android:paddingBottom="24dp"
+        android:text="正在搜索同一局域网下的投屏设备，请确认电视与投屏端连接在同一 Wi-Fi，可按右上角按钮刷新。"
+        android:textColor="@color/tvpro_glass_text_muted"
+        android:textSize="13sp"
+        android:lineSpacingMultiplier="1.3"
+        android:visibility="visible" />
 
     <com.fongmi.android.tv.ui.custom.CustomRecyclerView
         android:id="@+id/recycler"

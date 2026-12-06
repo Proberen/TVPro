@@ -4,7 +4,6 @@ import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.server.process.Action;
-import com.fongmi.android.tv.server.process.BuiltInDanmaku;
 import com.fongmi.android.tv.server.process.Cache;
 import com.fongmi.android.tv.server.process.DebugLogs;
 import com.fongmi.android.tv.server.process.DriveCheck;
@@ -17,6 +16,7 @@ import com.fongmi.android.tv.server.process.PlaybackProgressApi;
 import com.fongmi.android.tv.server.process.PlaybackRecordApi;
 import com.fongmi.android.tv.server.process.Proxy;
 import com.fongmi.android.tv.server.process.RemoteTrustSetup;
+import com.fongmi.android.tv.server.process.UgreenNasProcess;
 import com.fongmi.android.tv.server.process.WebResourceGateway;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Asset;
@@ -43,7 +43,6 @@ public class Nano extends NanoHTTPD {
     private void addProcess() {
         process = new ArrayList<>();
         process.add(new Action());
-        process.add(new BuiltInDanmaku());
         process.add(new Cache());
         process.add(new DebugLogs());
         process.add(new DriveCheck());
@@ -56,6 +55,7 @@ public class Nano extends NanoHTTPD {
         process.add(new PlaybackRecordApi());
         process.add(new Proxy());
         process.add(new RemoteTrustSetup());
+        process.add(new UgreenNasProcess());
         process.add(new WebResourceGateway());
     }
 

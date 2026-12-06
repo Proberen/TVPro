@@ -323,4 +323,13 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
         if (!canceled) seekToTimeBarPosition(position);
         else updateProgress();
     }
+
+    public void applyTheme(boolean light) {
+        timeBar.setPlayedColor(light ? 0xFF121826 : 0xF8FFFFFF);
+        timeBar.setBufferedColor(light ? 0x44121826 : 0x5CFFFFFF);
+        timeBar.setUnplayedColor(light ? 0x22121826 : 0x2CFFFFFF);
+        timeBar.setScrubberColor(light ? 0xFF121826 : 0xFFFFFFFF);
+        positionView.setTextColor(light ? 0xEB101522 : 0xEBFFFFFF);
+        durationView.setTextColor(light ? 0x99101522 : 0xA6FFFFFF);
+    }
 }

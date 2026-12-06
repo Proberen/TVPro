@@ -21,7 +21,7 @@ final class GuanyingTheme {
     }
 
     int background() {
-        return "light".equals(prefs.getString("mode", "dark")) ? Color.rgb(243, 239, 230) : Color.rgb(8, 9, 11);
+        return "light".equals(prefs.getString("mode", "dark")) ? Color.rgb(238, 242, 249) : Color.rgb(7, 10, 16);
     }
 
     synchronized JSONObject get() throws JSONException {

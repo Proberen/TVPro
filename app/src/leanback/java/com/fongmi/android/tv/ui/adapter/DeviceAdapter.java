@@ -1,14 +1,18 @@
 package com.fongmi.android.tv.ui.adapter;
 
+import android.content.res.ColorStateList;
 import android.view.LayoutInflater;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
+import androidx.core.widget.ImageViewCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.databinding.AdapterDeviceBinding;
+import com.fongmi.android.tv.setting.TvProTheme;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -43,6 +47,15 @@ public class DeviceAdapter extends BaseDiffAdapter<Device, DeviceAdapter.ViewHol
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Device item = getItem(position);
+        boolean light = TvProTheme.isLight(holder.itemView.getContext());
+        holder.binding.getRoot().setBackgroundResource(light ? R.drawable.selector_control_sheet_button_light : R.drawable.selector_player_child_sheet_button);
+        ColorStateList textColors = ContextCompat.getColorStateList(holder.itemView.getContext(),
+                light ? R.color.selector_tvpro_hud_text_light : R.color.selector_control_sheet_text);
+        if (textColors != null) {
+            holder.binding.name.setTextColor(textColors);
+            holder.binding.host.setTextColor(textColors);
+            ImageViewCompat.setImageTintList(holder.binding.type, textColors);
+        }
         holder.binding.name.setText(item.getName());
         holder.binding.host.setText(item.getHost());
         holder.binding.type.setImageResource(getIcon(item));

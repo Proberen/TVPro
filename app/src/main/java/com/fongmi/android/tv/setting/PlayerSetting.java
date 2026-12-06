@@ -43,6 +43,14 @@ public class PlayerSetting {
         Prefers.put("player", sanitizePlayer(player));
     }
 
+    public static boolean isAutoResume() {
+        return Prefers.getBoolean("auto_resume", true);
+    }
+
+    public static void putAutoResume(boolean enabled) {
+        Prefers.put("auto_resume", enabled);
+    }
+
     public static boolean isImmersiveAudioMode() {
         return Prefers.getBoolean("immersive_audio_mode", false);
     }

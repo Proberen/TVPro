@@ -1,13 +1,18 @@
 package com.fongmi.android.tv.ui.dialog;
 
+import android.content.res.ColorStateList;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
+import androidx.core.content.ContextCompat;
 import androidx.media3.common.C;
 
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.DialogOffsetBinding;
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.setting.TvProTheme;
+import com.fongmi.android.tv.utils.Util;
 import com.google.android.material.slider.Slider;
 
 import java.util.Locale;
@@ -28,11 +33,39 @@ final class OffsetPanel {
     }
 
     void bind() {
+        applyTheme();
         setupOffset(binding.audioSlider, binding.audioValue, player.getAudioOffsetMs(), player::setAudioOffsetMs);
         setupOffset(binding.textSlider, binding.textValue, player.getTextOffsetMs(), player::setTextOffsetMs);
         binding.reset.setOnClickListener(this::onReset);
         getSection().setVisibility(View.VISIBLE);
         getSlider().requestFocus();
+    }
+
+    private void applyTheme() {
+        if (!Util.isLeanback()) return;
+        var ctx = binding.getRoot().getContext();
+        boolean light = TvProTheme.isLight(ctx);
+        binding.getRoot().setBackgroundResource(light ? R.drawable.shape_player_child_sheet_panel_light : R.drawable.shape_player_child_sheet_panel);
+        if (light) {
+            tintTexts(binding.getRoot(), 0xFF121826);
+            binding.reset.setBackgroundTintList(null);
+            binding.reset.setBackgroundResource(R.drawable.selector_control_sheet_button_light);
+            binding.reset.setTextColor(ContextCompat.getColorStateList(ctx, R.color.selector_tvpro_hud_text_light));
+            ColorStateList active = ColorStateList.valueOf(0xFF121826);
+            ColorStateList inactive = ColorStateList.valueOf(0x33121826);
+            for (Slider s : new Slider[]{binding.audioSlider, binding.textSlider}) {
+                s.setThumbTintList(active);
+                s.setTrackActiveTintList(active);
+                s.setTrackInactiveTintList(inactive);
+            }
+        }
+    }
+
+    private void tintTexts(View view, int color) {
+        if (view instanceof TextView tv && view != binding.reset) tv.setTextColor(color);
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) tintTexts(group.getChildAt(i), color);
+        }
     }
 
     private ViewGroup getSection() {

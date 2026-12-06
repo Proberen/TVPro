@@ -591,7 +591,7 @@ public final class GuanyingLibrary {
         return !site.isEmpty() && !SiteApi.PUSH.equals(site) && !id.isEmpty() && h.getKey().equals(nativeKey(h.getCid(), site, id))
                 && name != null && !name.isBlank() && !name.contains("://") && h.getVodFlag() != null && !h.getVodFlag().isBlank()
                 && !h.getVodRemarks().isBlank() && h.getPosition() > 0 && h.getDuration() > 0
-                && !site.equalsIgnoreCase("local") && !site.contains("本地") && WorkMatcher.eligible(site, "", WorkMatcher.work(name, "", site).kind())
+                && !site.equalsIgnoreCase("local") && !site.equalsIgnoreCase("ugreen_nas") && !site.contains("本地") && WorkMatcher.eligible(site, "", WorkMatcher.work(name, "", site).kind())
                 && !id.matches("(?i)^(?:file:|content:|smb:|/).*") && !h.getEpisodeUrl().matches("(?i)^(?:file:|content:|smb:).*");
     }
 

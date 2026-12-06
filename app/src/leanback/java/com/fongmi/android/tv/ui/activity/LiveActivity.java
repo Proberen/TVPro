@@ -240,10 +240,33 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
 
     private void setVideoView() {
         setScale(LiveSetting.getScale());
-        findViewById(R.id.timeBar).setNextFocusUpId(R.id.config);
+        mBinding.control.action.config.setVisibility(View.GONE);
+        mBinding.control.action.source.setNextFocusLeftId(R.id.source);
+        mBinding.control.action.change.setNextFocusRightId(R.id.change);
+        findViewById(R.id.timeBar).setNextFocusUpId(R.id.source);
         mBinding.control.action.invert.setSelected(LiveSetting.isInvert());
         mBinding.control.action.across.setSelected(LiveSetting.isAcross());
         mBinding.control.action.change.setSelected(LiveSetting.isChange());
+        applyLiveHudTheme();
+    }
+
+    private void applyLiveHudTheme() {
+        boolean light = com.fongmi.android.tv.setting.TvProTheme.isLight(this);
+        mBinding.control.getRoot().setBackgroundResource(light ? R.drawable.player_vod_hud_scrim_light : R.drawable.player_vod_hud_scrim);
+        mBinding.control.seek.applyTheme(light);
+        int bg = light ? R.drawable.selector_tvpro_hud_action_light : R.drawable.selector_tvpro_hud_action;
+        android.content.res.ColorStateList textColors = androidx.core.content.ContextCompat.getColorStateList(this, light ? R.color.selector_tvpro_hud_text_light : R.color.selector_tvpro_hud_text);
+        android.view.ViewGroup container = (android.view.ViewGroup) mBinding.control.action.getRoot().getChildAt(0);
+        if (container != null) {
+            int padH = com.fongmi.android.tv.utils.ResUtil.dp2px(16);
+            int padV = com.fongmi.android.tv.utils.ResUtil.dp2px(8);
+            for (int i = 0; i < container.getChildCount(); i++) {
+                View child = container.getChildAt(i);
+                child.setBackgroundResource(bg);
+                child.setPadding(padH, padV, padH, padV);
+                if (child instanceof android.widget.TextView tv && textColors != null) tv.setTextColor(textColors);
+            }
+        }
     }
 
     private void setDecode() {
@@ -501,6 +524,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     }
 
     private void onPlayerKernel() {
+        hideControl();
         PlayerKernelDialog.show(this, player().getPlayerType(), this::switchPlayerKernel);
     }
 
@@ -668,11 +692,14 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     }
 
     private void showControl(View view) {
+        applyLiveHudTheme();
         setPlayParamsState();
+        if (service() != null) updatePlayControl(player().isPlaying());
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
         mBinding.widget.top.setVisibility(View.VISIBLE);
         if (mOsd != null) mOsd.setControlsVisible(true);
-        App.post(view::requestFocus, 25);
+        View target = (view == null || view.getVisibility() != View.VISIBLE) ? mBinding.control.action.source : view;
+        App.post(target::requestFocus, 25);
         setR1Callback();
         hideInfo();
     }
@@ -1094,7 +1121,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     }
 
     private View getFocus2() {
-        return mFocus2 == null || mFocus2.getVisibility() != View.VISIBLE ? mBinding.control.action.config : mFocus2;
+        return mFocus2 == null || mFocus2.getVisibility() != View.VISIBLE ? mBinding.control.action.source : mFocus2;
     }
 
     @Override

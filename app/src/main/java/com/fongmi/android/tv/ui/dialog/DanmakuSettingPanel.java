@@ -14,8 +14,6 @@ import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.google.android.material.button.MaterialButton;
-import com.google.android.material.chip.Chip;
-import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.slider.Slider;
 
 import java.util.Locale;
@@ -85,14 +83,6 @@ final class DanmakuSettingPanel {
 
     private void applySheetColors() {
         tintText(binding.getRoot());
-        tintSwitch(binding.appearance.textBoldSwitch);
-        tintChip(binding.appearance.styleNone);
-        tintChip(binding.appearance.styleShadow);
-        tintChip(binding.appearance.styleStroke);
-        tintChip(binding.appearance.styleProjection);
-        tintChip(binding.appearance.colorDefault);
-        tintChip(binding.appearance.colorColorful);
-        tintChip(binding.appearance.colorGradient);
         tintSlider(binding.appearance.textSizeSlider);
         tintSlider(binding.appearance.alphaSlider);
         tintSlider(binding.appearance.shadowAlphaSlider);
@@ -110,7 +100,7 @@ final class DanmakuSettingPanel {
 
     private void tintText(View view) {
         if (view == binding.reset || view == binding.tabAppearance || view == binding.tabTiming) return;
-        if (view instanceof MaterialButton || view instanceof Chip) return;
+        if (view instanceof MaterialButton) return;
         if (view instanceof TextView) ((TextView) view).setTextColor(ResUtil.getColor(R.color.white_90));
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
@@ -119,60 +109,11 @@ final class DanmakuSettingPanel {
     }
 
     private void tintSlider(Slider slider) {
-        slider.setTrackActiveTintList(ColorStateList.valueOf(0xEBFFFFFF));
-        slider.setTrackInactiveTintList(ColorStateList.valueOf(0x2AFFFFFF));
-        slider.setThumbTintList(ColorStateList.valueOf(0xFFF5F6FA));
-        slider.setHaloTintList(ColorStateList.valueOf(0x33FFFFFF));
-        slider.setTickActiveTintList(ColorStateList.valueOf(0x800A0C12));
-        slider.setTickInactiveTintList(ColorStateList.valueOf(0x4DFFFFFF));
-    }
-
-    private void tintSwitch(CompoundButton button) {
-        if (!(button instanceof MaterialSwitch sw)) return;
-        sw.setTrackTintList(new ColorStateList(
-                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{0xD9FFFFFF, 0x26FFFFFF}
-        ));
-        sw.setThumbTintList(new ColorStateList(
-                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{0xFF0A0C12, 0xCCFFFFFF}
-        ));
-        sw.setTrackDecorationTintList(ColorStateList.valueOf(0x33FFFFFF));
-    }
-
-    private void tintChip(View view) {
-        if (!(view instanceof Chip chip)) return;
-        chip.setChipBackgroundColor(new ColorStateList(
-                new int[][]{
-                        new int[]{android.R.attr.state_focused},
-                        new int[]{android.R.attr.state_checked},
-                        new int[]{android.R.attr.state_selected},
-                        new int[]{}
-                },
-                new int[]{0xFFF5F6FA, 0x38FFFFFF, 0x38FFFFFF, 0x18FFFFFF}
-        ));
-        chip.setTextColor(new ColorStateList(
-                new int[][]{
-                        new int[]{android.R.attr.state_focused},
-                        new int[]{android.R.attr.state_checked},
-                        new int[]{android.R.attr.state_selected},
-                        new int[]{}
-                },
-                new int[]{0xFF0A0C12, 0xFFF5F6FA, 0xFFF5F6FA, 0xCCFFFFFF}
-        ));
-        chip.setChipStrokeColor(new ColorStateList(
-                new int[][]{
-                        new int[]{android.R.attr.state_focused},
-                        new int[]{android.R.attr.state_checked},
-                        new int[]{}
-                },
-                new int[]{0xFFFFFFFF, 0x66FFFFFF, 0x24FFFFFF}
-        ));
-        chip.setChipStrokeWidth(ResUtil.dp2px(1));
-        chip.setCheckedIconTint(new ColorStateList(
-                new int[][]{new int[]{android.R.attr.state_focused}, new int[]{}},
-                new int[]{0xFF0A0C12, 0xFFF5F6FA}
-        ));
+        ColorStateList active = ColorStateList.valueOf(0xCC6F86E8);
+        slider.setTrackActiveTintList(active);
+        slider.setTrackInactiveTintList(ColorStateList.valueOf(0x24FFFFFF));
+        slider.setThumbTintList(active);
+        slider.setHaloTintList(ColorStateList.valueOf(0x226F86E8));
     }
 
     private void checkOnFocus(TextView button) {

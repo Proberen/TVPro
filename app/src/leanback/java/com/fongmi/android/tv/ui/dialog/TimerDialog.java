@@ -49,6 +49,29 @@ public class TimerDialog extends BaseBottomSheetDialog implements Timer.Callback
         onTick(Timer.get().getTick());
         binding.list.setVisibility(Timer.get().isRunning() ? View.GONE : View.VISIBLE);
         binding.timer.setVisibility(Timer.get().isRunning() ? View.VISIBLE : View.GONE);
+        applyGlassTheme();
+    }
+
+    private void applyGlassTheme() {
+        boolean light = com.fongmi.android.tv.setting.TvProTheme.isLight(requireContext());
+        binding.getRoot().setBackgroundResource(light ? com.fongmi.android.tv.R.drawable.shape_player_child_sheet_panel_light : com.fongmi.android.tv.R.drawable.shape_player_child_sheet_panel);
+        int bg = light ? com.fongmi.android.tv.R.drawable.selector_control_sheet_button_light : com.fongmi.android.tv.R.drawable.selector_control_sheet_button;
+        android.content.res.ColorStateList text = androidx.core.content.ContextCompat.getColorStateList(requireContext(), light ? com.fongmi.android.tv.R.color.selector_tvpro_hud_text_light : com.fongmi.android.tv.R.color.selector_control_sheet_text);
+        int titleColor = light ? 0xF5101522 : 0xF5FFFFFF;
+        applyThemeRecursive(binding.getRoot(), bg, text, titleColor);
+    }
+
+    private void applyThemeRecursive(View view, int bg, android.content.res.ColorStateList text, int titleColor) {
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) applyThemeRecursive(group.getChildAt(i), bg, text, titleColor);
+        } else if (view instanceof android.widget.TextView tv) {
+            if (tv.isFocusable() || tv.isClickable()) {
+                tv.setBackgroundResource(bg);
+                if (text != null) tv.setTextColor(text);
+            } else {
+                tv.setTextColor(titleColor);
+            }
+        }
     }
 
     @Override

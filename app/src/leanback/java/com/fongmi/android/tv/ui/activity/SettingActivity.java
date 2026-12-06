@@ -81,6 +81,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     @Override
     protected void initView(Bundle savedInstanceState) {
         mBinding.vod.requestFocus();
+        mBinding.danmaku.setVisibility(View.GONE);
         mBinding.vodUrl.setText(VodConfig.getDesc());
         mBinding.liveUrl.setText(LiveConfig.getDesc());
         setWallText();

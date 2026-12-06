@@ -81,33 +81,15 @@ public class DanmakuApi {
     }
 
     public static void search(String name, String episode, Consumer<Danmaku> found) {
-        searchAll(name, episode, items -> {
-            if (!items.isEmpty()) found.accept(items.get(0));
-        });
-    }
-
-    public static void searchAll(String name, String episode, Consumer<List<Danmaku>> done) {
         Call call = newCall(name, episode);
-        if (call == null) {
-            App.post(() -> done.accept(java.util.Collections.emptyList()));
-            return;
-        }
+        if (call == null) return;
         call.enqueue(new Callback() {
             @Override
             public void onResponse(@NonNull Call call, @NonNull Response response) {
-                List<Danmaku> items = java.util.Collections.emptyList();
                 try {
-                    if (response.body() != null) items = arrayFrom(response.body().string());
+                    arrayFrom(response.body().string()).stream().findFirst().ifPresent(item -> App.post(() -> found.accept(item)));
                 } catch (Exception ignored) {
                 }
-                List<Danmaku> result = items;
-                App.post(() -> done.accept(result));
-            }
-
-            @Override
-            public void onFailure(@NonNull Call call, @NonNull java.io.IOException e) {
-                if (call.isCanceled()) return;
-                App.post(() -> done.accept(java.util.Collections.emptyList()));
             }
         });
     }

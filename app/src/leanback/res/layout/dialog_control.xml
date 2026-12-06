@@ -72,6 +72,11 @@
                         android:text="@string/play_timer" />
 
                     <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/autoResume"
+                        style="@style/ControlSheetButton"
+                        android:text="自动续播" />
+
+                    <com.google.android.material.textview.MaterialTextView
                         android:id="@+id/repeat"
                         style="@style/ControlSheetButton"
                         android:text="@string/play_repeat" />

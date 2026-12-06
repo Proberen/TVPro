@@ -56,15 +56,16 @@ import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.event.ServerEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.impl.SiteListener;
+import com.fongmi.android.tv.nas.UgreenNasClient;
+import com.fongmi.android.tv.nas.UgreenNasStore;
+import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.service.DLNARendererService;
 import com.fongmi.android.tv.service.PlaybackService;
-import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.ui.activity.FileActivity;
 import com.fongmi.android.tv.ui.activity.KeepActivity;
 import com.fongmi.android.tv.ui.activity.LiveActivity;
 import com.fongmi.android.tv.ui.activity.PushActivity;
 import com.fongmi.android.tv.ui.activity.SettingActivity;
-import com.fongmi.android.tv.ui.activity.SettingDanmakuActivity;
 import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.ui.activity.VodActivity;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
@@ -117,7 +118,11 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     private final ExecutorService workers = Executors.newFixedThreadPool(6);
     private static final Set<String> INDEPENDENT = Set.of(
             "heroResume", "suggest", "themeGet", "themeSet", "cacheInfo", "cacheClear",
-            "danmakuGet", "danmakuSet", "liveSourcesGet", "liveSourceSelect", "liveSourceAdd", "liveSourceRemove"
+            "liveSourcesGet", "liveSourceSelect", "liveSourceAdd", "liveSourceRemove",
+            "nasList", "nasDelete"
+    );
+    private static final Set<String> NAS_ASYNC_OPS = Set.of(
+            "nasScan", "nasTest", "nasSave", "nasBrowse", "nasPlay"
     );
     private final ExecutorService localReads = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(16), new ThreadPoolExecutor.CallerRunsPolicy());
@@ -442,7 +447,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
                         throw new IllegalStateException("原站准备超时，请选择其他线路");
                     } finally { pending.cancel(true); }
                 }
-            } else if (INDEPENDENT.contains(op) || "detailPoll".equals(op) || "detailStop".equals(op) || "detailExpand".equals(op)) {
+            } else if (INDEPENDENT.contains(op) || NAS_ASYNC_OPS.contains(op) || "detailPoll".equals(op) || "detailStop".equals(op) || "detailExpand".equals(op)) {
                 reply.put("data", perform(id, op, args));
             } else {
                 boolean write = Set.of("select", "add", "playbackSources", "detailPlay", "wexSetup", "openFeature").contains(op);
@@ -555,21 +560,6 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
             }
             case "cacheInfo" -> new JSONObject().put("bytes", catalog.cache.bytes());
             case "cacheClear" -> new JSONObject().put("bytes", catalog.cache.clear());
-            case "danmakuGet" -> danmakuState();
-            case "danmakuSet" -> {
-                if (args.has("load")) {
-                    boolean load = args.optBoolean("load");
-                    DanmakuSetting.putLoad(load);
-                    DanmakuSetting.putShow(load);
-                }
-                if (args.has("auto")) {
-                    DanmakuSetting.putAuto(args.optBoolean("auto"));
-                }
-                if (args.has("apiUrl")) {
-                    DanmakuSetting.putApiUrl(args.optString("apiUrl").trim());
-                }
-                yield danmakuState();
-            }
             case "liveSourcesGet" -> liveSourcesState();
             case "liveSourceSelect" -> {
                 String name = args.optString("name").trim();
@@ -594,6 +584,33 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
                 LiveConfig.get().reloadBuiltInSources();
                 yield liveSourcesState();
             }
+            case "nasList" -> new JSONObject().put("list", UgreenNasStore.listClientJson());
+            case "nasScan" -> UgreenNasClient.scanLan();
+            case "nasTest" -> {
+                UgreenNasStore.NasConfig cfg = args.has("id") && TextUtils.isEmpty(args.optString("host"))
+                        ? UgreenNasStore.get(args.optString("id"))
+                        : UgreenNasStore.fromArgs(args);
+                if (cfg == null) throw new IllegalArgumentException("未找到该绿联 NAS 配置");
+                yield UgreenNasClient.testConnection(cfg);
+            }
+            case "nasSave" -> {
+                UgreenNasStore.NasConfig cfg = UgreenNasStore.fromArgs(args);
+                if (args.optBoolean("verify", true)) UgreenNasClient.testConnection(cfg);
+                UgreenNasStore.NasConfig saved = UgreenNasStore.save(cfg);
+                yield new JSONObject()
+                        .put("saved", saved.toClientJson())
+                        .put("list", UgreenNasStore.listClientJson());
+            }
+            case "nasDelete" -> {
+                UgreenNasStore.delete(args.optString("id"));
+                yield new JSONObject().put("list", UgreenNasStore.listClientJson());
+            }
+            case "nasBrowse" -> {
+                UgreenNasStore.NasConfig cfg = UgreenNasStore.get(args.optString("id"));
+                if (cfg == null) throw new IllegalArgumentException("未找到该绿联 NAS 配置，请重新添加");
+                yield UgreenNasClient.browse(cfg, args.optString("path", "")).toJson();
+            }
+            case "nasPlay" -> playNasVideo(args);
             case "category" -> catalog.category(args.getString("group"), args.optString("sub"), Math.max(1, args.optInt("page", 1)), args.optBoolean("refresh"));
             case "search" -> catalog.search(args.getString("query"), Math.max(1, args.optInt("page", 1)));
             case "detailStart" -> catalog.discovery.start(Long.parseLong(requestId), args);
@@ -651,7 +668,12 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         return switch (feature) {
             case "live" -> launchNative(null, () -> LiveActivity.start(this));
             case "keep" -> launchNative(null, () -> KeepActivity.start(this));
-            case "sites" -> launchNative(catalog.prepareNativeFeatures(), () -> SiteDialog.create().action().show(this));
+            case "sites" -> {
+                if (!VodConfig.get().getSites().isEmpty()) {
+                    yield launchNative(null, () -> SiteDialog.create().action().show(this));
+                }
+                yield launchNative(catalog.prepareNativeFeatures(), () -> SiteDialog.create().action().show(this));
+            }
             case "history" -> {
                 int cid = catalog.prepareNativeFeatures();
                 List<History> items = History.get(cid);
@@ -661,23 +683,52 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
             case "push" -> launchNative(null, () -> PushActivity.start(this));
             case "cast" -> launchNative(null, this::showCast);
             case "settings" -> launchNative(null, () -> SettingActivity.start(this));
-            case "danmakuSetting" -> launchNative(null, () -> SettingDanmakuActivity.start(this));
             default -> throw new IllegalArgumentException("功能不存在");
         };
-    }
-
-    private JSONObject danmakuState() throws JSONException {
-        return new JSONObject()
-                .put("load", DanmakuSetting.isLoad())
-                .put("auto", DanmakuSetting.isAuto())
-                .put("apiUrl", DanmakuSetting.getApiUrl())
-                .put("usingBuiltIn", DanmakuSetting.isUsingBuiltInApi());
     }
 
     private void ensureLiveSourcesLoaded() {
         if (LiveConfig.get().getLives().isEmpty()) {
             LiveConfig.get().reloadBuiltInSources();
         }
+    }
+
+    private JSONObject playNasVideo(JSONObject args) throws Exception {
+        String nasId = args.optString("id", "").trim();
+        String folderPath = args.optString("folderPath", "");
+        String videoPath = UgreenNasClient.normalizeRelativePath(args.optString("path", ""));
+        if (TextUtils.isEmpty(nasId) || TextUtils.isEmpty(videoPath)) {
+            throw new IllegalArgumentException("缺少绿联 NAS 视频路径");
+        }
+        UgreenNasStore.NasConfig cfg = UgreenNasStore.get(nasId);
+        if (cfg == null) throw new IllegalArgumentException("未找到该绿联 NAS 配置");
+        Server.get().start();
+        UgreenNasClient.BrowseResult dir = UgreenNasClient.browse(cfg, folderPath);
+        UgreenNasClient.VideoItem target = null;
+        for (UgreenNasClient.VideoItem item : dir.videos) {
+            if (videoPath.equals(item.path)) {
+                target = item;
+                break;
+            }
+        }
+        if (target == null) throw new IllegalStateException("未在当前目录找到该视频文件，请刷新后重试");
+        String folderTitle = TextUtils.isEmpty(dir.path) ? cfg.name : dir.path.substring(dir.path.lastIndexOf('/') + 1);
+        String vodTitle = dir.videos.size() == 1 ? target.displayName : folderTitle;
+        String vodId = "ugreen:" + cfg.id + ":" + (TextUtils.isEmpty(dir.path) ? "/" : dir.path);
+        String poster = !TextUtils.isEmpty(target.poster) ? target.poster : dir.folderPoster;
+        String flagName = "绿联 NAS · " + cfg.protocolLabel();
+        DirectPlayback direct = DirectPlayback.captureNas("ugreen_nas", cfg.name, vodId, flagName, vodTitle, poster, dir.videos);
+        if (direct == null) throw new IllegalStateException("无法创建绿联 NAS 播放列表");
+        String token = direct.save();
+        UgreenNasClient.VideoItem selected = target;
+        long startPos = com.fongmi.android.tv.setting.PlayerSetting.isAutoResume() && selected.positionMs >= 3000L
+                ? selected.positionMs : -1L;
+        return launchNative(null, () -> {
+            PlaybackService.catalogLaunchingPlayer(this);
+            VideoActivity.startEpisode(
+                    this, "ugreen_nas", vodId, vodTitle, poster, 0, flagName, selected.displayName, selected.streamUrl, startPos, token
+            );
+        });
     }
 
     private JSONObject liveSourcesState() throws JSONException {
