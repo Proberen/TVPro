@@ -21,9 +21,11 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 public class LutStore {
@@ -31,8 +33,31 @@ public class LutStore {
     private static final String ASSET_DIR = "lut_presets";
     private static final String KEY_USER_TREE = "lut_user_tree";
     private static final Object LOCK = new Object();
+    private static final Map<String, String> BUILTIN_DISPLAY_NAMES = new HashMap<>();
+    private static final Map<String, String> LEGACY_ASSET_IDS = new HashMap<>();
     private static List<LutPreset> presets;
     private static int scanSeq;
+
+    static {
+        registerBuiltin("utopia.cube", "乌托邦");
+        registerBuiltin("low_contrast.cube", "低对比");
+        registerBuiltin("retro_brown.cube", "复古深棕");
+        registerBuiltin("leica_film.cube", "徕卡胶片");
+        registerBuiltin("bright_fresh.cube", "明亮清新");
+        registerBuiltin("soft_neutral.cube", "柔和中性");
+        registerBuiltin("romantic_soft.cube", "浪漫柔美");
+        registerBuiltin("color_restore.cube", "色彩还原");
+        registerBuiltin("cyan_bright.cube", "蓝绿带亮");
+        registerBuiltin("cyberpunk.cube", "赛博朋克");
+        registerBuiltin("vibrant_clear.cube", "通透鲜艳");
+        registerBuiltin("tungsten.cube", "钨丝灯");
+        registerBuiltin("premium_tone.cube", "高级质感");
+    }
+
+    private static void registerBuiltin(String asciiFile, String label) {
+        BUILTIN_DISPLAY_NAMES.put(asciiFile, label);
+        LEGACY_ASSET_IDS.put("asset:" + ASSET_DIR + "/" + label + ".cube", "asset:" + ASSET_DIR + "/" + asciiFile);
+    }
 
     public interface PresetCallback {
         void onPresets(List<LutPreset> presets);
@@ -84,7 +109,8 @@ public class LutStore {
 
     public static LutPreset find(String id) {
         if (TextUtils.isEmpty(id)) return null;
-        for (LutPreset preset : getPresets()) if (id.equals(preset.getId())) return preset;
+        String resolved = LEGACY_ASSET_IDS.containsKey(id) ? LEGACY_ASSET_IDS.get(id) : id;
+        for (LutPreset preset : getPresets()) if (resolved.equals(preset.getId())) return preset;
         return null;
     }
 
@@ -344,6 +370,8 @@ public class LutStore {
     }
 
     private static String displayName(String file) {
+        String builtin = BUILTIN_DISPLAY_NAMES.get(file);
+        if (builtin != null) return builtin;
         int dot = file.lastIndexOf('.');
         String name = dot > 0 ? file.substring(0, dot) : file;
         name = name.replace('_', ' ').replace('-', ' ').trim();
