@@ -828,6 +828,81 @@ final class DetailDiscovery {
         return result;
     }
 
+    /**
+     * Build direct-to-NAS cache tasks for 1 or N episodes of a ready discovery line.
+     * Pre-resolves DirectPlayback lines immediately; defers resident spider lines so URLs stay fresh.
+     */
+    List<com.fongmi.android.tv.nas.NasCacheStore.CacheTask> buildCacheTasks(
+            JSONObject args, com.fongmi.android.tv.nas.UgreenNasStore.NasConfig nasConfig) throws Exception {
+        Query q = require(args.getString("searchId"));
+        Row row = row(q, args.getString("lineId"));
+        if (!"play".equals(row.json.optString("action")) || row.episodes.isEmpty()) {
+            throw new IOException("当前线路暂不可缓存，请选择可播放的线路");
+        }
+        String title = args.optString("title", q.card.optString("title"));
+        if (title == null || title.trim().isEmpty()) title = row.json.optString("title", "未命名影片");
+        String poster = args.optString("poster", "");
+        if (poster.isEmpty()) poster = row.json.optString("poster", q.card.optString("poster", ""));
+        String workKey = args.optString("workKey", q.work.key());
+        String targetDir = nasConfig.cacheDir + "/" + com.fongmi.android.tv.nas.UgreenNasWriter.sanitizeName(title, "未命名影片");
+
+        List<String> keys = new ArrayList<>();
+        JSONArray epKeys = args.optJSONArray("episodeKeys");
+        if (epKeys != null && epKeys.length() > 0) {
+            for (int i = 0; i < epKeys.length(); i++) {
+                String k = epKeys.optString(i, "");
+                if (!k.isEmpty()) keys.add(k);
+            }
+        } else {
+            String single = args.optString("episodeKey", "");
+            if (!single.isEmpty()) keys.add(single);
+            else keys.add(row.episodes.keySet().iterator().next());
+        }
+
+        List<com.fongmi.android.tv.nas.NasCacheStore.CacheTask> tasks = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        for (String key : keys) {
+            Episode ep = row.episodes.get(key);
+            if (ep == null) continue;
+            String mediaUrl = "";
+            Map<String, String> headers = new HashMap<>();
+            List<com.fongmi.android.tv.nas.NasCacheStore.SubSpec> subs = new ArrayList<>();
+            if (row.direct != null) {
+                Result res = row.direct.player(row.flag, ep.getUrl());
+                com.fongmi.android.tv.nas.NasCacheManager.ResolvedStream resolved =
+                        com.fongmi.android.tv.nas.NasCacheManager.fromPlayerResult(res);
+                mediaUrl = resolved.url;
+                headers.putAll(resolved.headers);
+                subs.addAll(resolved.subs);
+            }
+            tasks.add(new com.fongmi.android.tv.nas.NasCacheStore.CacheTask(
+                    null,
+                    nasConfig.id,
+                    nasConfig.name,
+                    title,
+                    workKey,
+                    key,
+                    ep.getName(),
+                    poster,
+                    row.target.source.id(),
+                    row.target.siteKey(),
+                    row.vodId,
+                    row.flag,
+                    ep.getUrl(),
+                    mediaUrl,
+                    headers,
+                    subs,
+                    "",
+                    targetDir,
+                    "",
+                    com.fongmi.android.tv.nas.NasCacheStore.STATUS_QUEUED,
+                    0L, 0L, 0, 0, 0L, "", now, now
+            ));
+        }
+        if (tasks.isEmpty()) throw new IOException("未找到所选剧集，请重新选择");
+        return tasks;
+    }
+
     private synchronized void suspendOtherProviders(Query q, String keep) throws JSONException {
         q.deferred.values().removeIf(j -> j.target.owner != null && !j.target.source.id().equals(keep));
         for (Job job : new ArrayList<>(q.jobs.values())) {

@@ -483,6 +483,72 @@ public final class GuanyingLibrary {
                 labels.get(EpisodeAligner.successorKey(selectedKey, labels.keySet())));
     }
 
+    /** Build direct-to-NAS cache tasks from a local (origin-site) Detail route. */
+    List<com.fongmi.android.tv.nas.NasCacheStore.CacheTask> buildLocalCacheTasks(
+            JSONObject args, com.fongmi.android.tv.nas.UgreenNasStore.NasConfig nasConfig) throws Exception {
+        String source = args.optString("origin", catalog.active());
+        String site = args.getString("site");
+        String id = args.getString("id");
+        int routeIndex = args.optInt("localRoute", 0);
+        JSONObject data = detail(source, site, id);
+        JSONArray routes = data.optJSONArray("routes");
+        JSONObject line = routes == null ? null : routes.optJSONObject(routeIndex);
+        if (line == null) throw new IllegalArgumentException("所选线路已不可用，请重新选择");
+        JSONArray eps = line.optJSONArray("episodes");
+        if (eps == null || eps.length() == 0) throw new IllegalArgumentException("当前线路暂无可缓存剧集");
+
+        String title = args.optString("title", data.optString("title", "未命名影片"));
+        String poster = args.optString("poster", data.optString("poster", ""));
+        WorkMatcher.Work work = work(data);
+        String workKey = args.optString("workKey", work.key());
+        String flag = line.optString("flag", line.optString("name"));
+        String targetDir = nasConfig.cacheDir + "/" + com.fongmi.android.tv.nas.UgreenNasWriter.sanitizeName(title, "未命名影片");
+
+        List<Integer> indices = new ArrayList<>();
+        JSONArray epIndices = args.optJSONArray("episodeIndices");
+        if (epIndices != null && epIndices.length() > 0) {
+            for (int i = 0; i < epIndices.length(); i++) indices.add(epIndices.optInt(i, -1));
+        } else {
+            indices.add(args.optInt("episodeIndex", 0));
+        }
+
+        List<com.fongmi.android.tv.nas.NasCacheStore.CacheTask> tasks = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        for (int idx : indices) {
+            if (idx < 0 || idx >= eps.length()) continue;
+            JSONObject ep = eps.optJSONObject(idx);
+            if (ep == null) continue;
+            String rawUrl = ep.optString("url", "");
+            String epName = ep.optString("name", "第" + (idx + 1) + "集");
+            String epKey = ep.optString("key", "local:" + idx);
+            tasks.add(new com.fongmi.android.tv.nas.NasCacheStore.CacheTask(
+                    null,
+                    nasConfig.id,
+                    nasConfig.name,
+                    title,
+                    workKey,
+                    epKey,
+                    epName,
+                    poster,
+                    source,
+                    site,
+                    id,
+                    flag,
+                    rawUrl,
+                    "",
+                    new HashMap<>(),
+                    new ArrayList<>(),
+                    "",
+                    targetDir,
+                    "",
+                    com.fongmi.android.tv.nas.NasCacheStore.STATUS_QUEUED,
+                    0L, 0L, 0, 0, 0L, "", now, now
+            ));
+        }
+        if (tasks.isEmpty()) throw new IllegalArgumentException("未找到所选剧集，请重新选择");
+        return tasks;
+    }
+
     private JSONObject resumeDirect(JSONObject origin, Progress p, String key) throws Exception {
         String source = p.binding.getString("source"), siteKey = p.binding.getString("site"), id = p.binding.getString("id");
         int cid = p.history.getCid();

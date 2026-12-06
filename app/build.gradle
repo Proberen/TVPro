@@ -38,8 +38,8 @@ android {
         applicationId "cn.guanying.tv"
         minSdk libs.versions.minSdk.get().toInteger()
         targetSdk libs.versions.targetSdk.get().toInteger()
-        versionCode 19
-        versionName "0.4.6"
+        versionCode 20
+        versionName "0.4.7"
         buildConfigField "String", "BUILD_TIME", "\"${buildTime}\""
         buildConfigField "String", "BUILD_TAG", "\"${releaseTag}\""
         buildConfigField "String", "GIT_REVISION", "\"${gitRevision}\""
@@ -99,10 +99,14 @@ android {
         debug {
             enableV1Signing = true
             enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = false
         }
         release {
             enableV1Signing = true
             enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = false
             if (hasReleaseSigning) {
                 storeFile file(localProps['storeFile'])
                 keyAlias localProps['keyAlias']

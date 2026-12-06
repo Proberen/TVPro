@@ -23,10 +23,12 @@ public final class UgreenNasStore {
     private static final String PREF_NAME = "tvpro_ugreen_nas";
     private static final String KEY_CONFIGS = "configs";
     private static final String KEY_PROGRESS = "progress_v1";
+    private static final String KEY_DEFAULT_CACHE_NAS = "default_cache_nas_v1";
     private static final int MAX_PROGRESS_ITEMS = 200;
 
     public static final String PROTO_WEBDAV = "webdav";
     public static final String PROTO_SMB = "smb";
+    public static final String DEFAULT_CACHE_DIR = "TVPro缓存";
 
     public static final class NasConfig {
         public final String id;
@@ -37,11 +39,17 @@ public final class UgreenNasStore {
         public final boolean https;
         public final String share;
         public final String basePath;
+        public final String cacheDir;
         public final String username;
         public final String password;
 
         public NasConfig(String id, String name, String protocol, String host, int port,
                          boolean https, String share, String basePath, String username, String password) {
+            this(id, name, protocol, host, port, https, share, basePath, DEFAULT_CACHE_DIR, username, password);
+        }
+
+        public NasConfig(String id, String name, String protocol, String host, int port,
+                         boolean https, String share, String basePath, String cacheDir, String username, String password) {
             this.id = id;
             this.name = name;
             this.protocol = protocol;
@@ -50,6 +58,7 @@ public final class UgreenNasStore {
             this.https = https;
             this.share = share;
             this.basePath = basePath;
+            this.cacheDir = normalizeCacheDir(cacheDir);
             this.username = username;
             this.password = password;
         }
@@ -83,6 +92,7 @@ public final class UgreenNasStore {
                     .put("https", https)
                     .put("share", share)
                     .put("basePath", basePath)
+                    .put("cacheDir", cacheDir)
                     .put("username", username)
                     .put("password", password);
         }
@@ -98,6 +108,7 @@ public final class UgreenNasStore {
                     .put("https", https)
                     .put("share", share)
                     .put("basePath", basePath)
+                    .put("cacheDir", cacheDir)
                     .put("username", username)
                     .put("hasPassword", !TextUtils.isEmpty(password));
         }
@@ -117,6 +128,7 @@ public final class UgreenNasStore {
                     https,
                     obj.optString("share", "").trim(),
                     normalizeBasePath(obj.optString("basePath", "")),
+                    normalizeCacheDir(obj.optString("cacheDir", DEFAULT_CACHE_DIR)),
                     obj.optString("username", "").trim(),
                     obj.optString("password", "")
             );
@@ -171,6 +183,7 @@ public final class UgreenNasStore {
                 incoming.https,
                 incoming.share,
                 normalizeBasePath(incoming.basePath),
+                normalizeCacheDir(incoming.cacheDir),
                 incoming.username,
                 resolvedPassword
         );
@@ -191,8 +204,30 @@ public final class UgreenNasStore {
         if (TextUtils.isEmpty(id)) return false;
         List<NasConfig> items = list();
         boolean removed = items.removeIf(item -> id.equals(item.id));
-        if (removed) persist(items);
+        if (removed) {
+            persist(items);
+            if (id.equals(prefs().getString(KEY_DEFAULT_CACHE_NAS, ""))) {
+                prefs().edit().remove(KEY_DEFAULT_CACHE_NAS).apply();
+            }
+        }
         return removed;
+    }
+
+    public static synchronized NasConfig defaultCacheNas() {
+        List<NasConfig> items = list();
+        if (items.isEmpty()) return null;
+        String preferredId = prefs().getString(KEY_DEFAULT_CACHE_NAS, "");
+        if (!TextUtils.isEmpty(preferredId)) {
+            for (NasConfig cfg : items) {
+                if (preferredId.equals(cfg.id)) return cfg;
+            }
+        }
+        return items.get(0);
+    }
+
+    public static synchronized void setDefaultCacheNasId(String id) {
+        if (TextUtils.isEmpty(id)) return;
+        prefs().edit().putString(KEY_DEFAULT_CACHE_NAS, id).apply();
     }
 
     public static synchronized void saveProgressForStreamUrl(String streamUrl, long positionMs, long durationMs) {
@@ -280,6 +315,7 @@ public final class UgreenNasStore {
             throw new IllegalArgumentException("SMB 连接请填写绿联 NAS 共享文件夹名称（如 Video / Media / home）");
         }
         String basePath = normalizeBasePath(args.optString("basePath", ""));
+        String cacheDir = normalizeCacheDir(args.optString("cacheDir", DEFAULT_CACHE_DIR));
         String username = args.optString("username", "").trim();
         String password = args.optString("password", "");
         if (TextUtils.isEmpty(password) && !TextUtils.isEmpty(id) && args.optBoolean("keepPassword", true)) {
@@ -297,6 +333,7 @@ public final class UgreenNasStore {
                 https,
                 share,
                 basePath,
+                cacheDir,
                 username,
                 password
         );
@@ -335,6 +372,19 @@ public final class UgreenNasStore {
         while (cleaned.startsWith("/")) cleaned = cleaned.substring(1);
         while (cleaned.endsWith("/")) cleaned = cleaned.substring(0, cleaned.length() - 1);
         return cleaned;
+    }
+
+    public static String normalizeCacheDir(String raw) {
+        String cleaned = normalizeBasePath(raw);
+        if (TextUtils.isEmpty(cleaned)) return DEFAULT_CACHE_DIR;
+        StringBuilder safe = new StringBuilder();
+        for (String seg : cleaned.split("/")) {
+            String s = seg.trim();
+            if (s.isEmpty() || ".".equals(s) || "..".equals(s)) continue;
+            if (safe.length() > 0) safe.append('/');
+            safe.append(s);
+        }
+        return safe.length() == 0 ? DEFAULT_CACHE_DIR : safe.toString();
     }
 
     private static String trimSlashes(String raw) {

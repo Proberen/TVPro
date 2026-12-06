@@ -12,10 +12,14 @@ import com.fongmi.android.tv.nas.UgreenNasStore.NasConfig;
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.impl.Process;
 
+import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import fi.iki.elonen.NanoHTTPD;
 import fi.iki.elonen.NanoHTTPD.IHTTPSession;
@@ -24,6 +28,8 @@ import fi.iki.elonen.NanoHTTPD.Response.Status;
 
 /** Localhost streaming, artwork, and external subtitle proxy for UGREEN NAS (WebDAV + SMB2/SMB3). */
 public final class UgreenNasProcess implements Process {
+
+    private static final Pattern URI_ATTR_RE = Pattern.compile("URI=\"([^\"]+)\"");
 
     @Override
     public boolean isRequest(IHTTPSession session, String url) {
@@ -47,6 +53,9 @@ public final class UgreenNasProcess implements Process {
         boolean cacheableArt = url.startsWith("/nas/art");
         String rangeHeader = cacheableArt ? null : session.getHeaders().get("range");
         try {
+            if (!headOnly && url.startsWith("/nas/stream") && "m3u8".equals(UgreenNasClient.extensionOf(relPath))) {
+                return serveRewrittenM3u8(config, relPath, mime);
+            }
             Response resp = config.isSmb()
                     ? serveSmb(config, relPath, mime, rangeHeader, headOnly)
                     : serveWebDav(config, relPath, mime, rangeHeader, headOnly);
@@ -56,6 +65,83 @@ public final class UgreenNasProcess implements Process {
             return resp;
         } catch (Exception e) {
             return Nano.error(Status.INTERNAL_ERROR, e.getMessage() == null ? "NAS stream error" : e.getMessage());
+        }
+    }
+
+    /** Rewrite relative segment/init URIs inside NAS-hosted .m3u8 playlists so ExoPlayer/MPV fetches each segment via /nas/stream. */
+    private Response serveRewrittenM3u8(NasConfig config, String relPath, String mime) throws IOException {
+        byte[] raw = readSmallNasFile(config, relPath, 4 * 1024 * 1024);
+        String text = new String(raw, StandardCharsets.UTF_8);
+        String normalized = UgreenNasClient.normalizeRelativePath(relPath);
+        int slash = normalized.lastIndexOf('/');
+        String dir = slash > 0 ? normalized.substring(0, slash) : "";
+        String baseAddr = com.fongmi.android.tv.server.Server.get().getAddress(true);
+        StringBuilder out = new StringBuilder(text.length() + 1024);
+        String[] lines = text.split("\\r?\\n");
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) {
+                out.append('\n');
+                continue;
+            }
+            if (trimmed.startsWith("#")) {
+                if (trimmed.contains("URI=\"")) {
+                    Matcher m = URI_ATTR_RE.matcher(line);
+                    StringBuffer sb = new StringBuffer();
+                    while (m.find()) {
+                        String ref = m.group(1);
+                        String rewritten = rewriteNasRelativeRef(baseAddr, config.id, dir, ref);
+                        m.appendReplacement(sb, Matcher.quoteReplacement("URI=\"" + rewritten + "\""));
+                    }
+                    m.appendTail(sb);
+                    out.append(sb).append('\n');
+                } else {
+                    out.append(line).append('\n');
+                }
+            } else {
+                out.append(rewriteNasRelativeRef(baseAddr, config.id, dir, trimmed)).append('\n');
+            }
+        }
+        return newFixedLengthResponse(Status.OK, mime, out.toString());
+    }
+
+    private static String rewriteNasRelativeRef(String baseAddr, String nasId, String dir, String ref) {
+        if (TextUtils.isEmpty(ref) || ref.startsWith("http://") || ref.startsWith("https://")) return ref;
+        String cleanRef = UgreenNasClient.normalizeRelativePath(ref);
+        String targetRel = TextUtils.isEmpty(dir) ? cleanRef : (dir + "/" + cleanRef);
+        return UgreenNasClient.buildProxyUrl(baseAddr, "/nas/stream", nasId, targetRel);
+    }
+
+    private static byte[] readSmallNasFile(NasConfig config, String relPath, int maxBytes) throws IOException {
+        if (config.isSmb()) {
+            try (UgreenNasClient.SmbFileHandle handle = UgreenNasClient.openSmbFile(config, relPath)) {
+                int len = (int) Math.min(handle.length, maxBytes);
+                ByteArrayOutputStream bos = new ByteArrayOutputStream(Math.max(1024, len));
+                byte[] buf = new byte[32 * 1024];
+                long offset = 0;
+                while (offset < handle.length && bos.size() < maxBytes) {
+                    int toRead = (int) Math.min(buf.length, handle.length - offset);
+                    int n = handle.file.read(buf, offset, 0, toRead);
+                    if (n <= 0) break;
+                    bos.write(buf, 0, n);
+                    offset += n;
+                }
+                return bos.toByteArray();
+            }
+        }
+        try (okhttp3.Response resp = UgreenNasClient.openWebDavStream(config, relPath, null, false)) {
+            if (!resp.isSuccessful() || resp.body() == null) {
+                throw new IOException("WebDAV HTTP " + resp.code());
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[16 * 1024];
+            InputStream in = resp.body().byteStream();
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                if (bos.size() + n > maxBytes) throw new IOException("Playlist too large");
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
         }
     }
 

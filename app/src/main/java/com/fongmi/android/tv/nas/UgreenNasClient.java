@@ -78,7 +78,7 @@ public final class UgreenNasClient {
                     + "</D:prop></D:propfind>";
 
     private static final Set<String> VIDEO_EXT = Set.of(
-            "mp4", "mkv", "m4v", "webm", "mov", "ts", "m2ts", "avi", "flv", "wmv", "rmvb", "mpg", "mpeg", "3gp", "vob"
+            "mp4", "mkv", "m4v", "webm", "mov", "ts", "m2ts", "m3u8", "avi", "flv", "wmv", "rmvb", "mpg", "mpeg", "3gp", "vob"
     );
     private static final Set<String> SUB_EXT = Set.of("srt", "ass", "ssa", "vtt");
     private static final Set<String> IMG_EXT = Set.of("jpg", "jpeg", "png", "webp");
@@ -615,7 +615,7 @@ public final class UgreenNasClient {
         return getStreamClient().newCall(req.build()).execute();
     }
 
-    private static void addBasicAuth(Request.Builder req, NasConfig config) {
+    static void addBasicAuth(Request.Builder req, NasConfig config) {
         if (!TextUtils.isEmpty(config.username)) {
             req.header("Authorization", Credentials.basic(config.username, config.password, StandardCharsets.UTF_8));
         }
@@ -667,14 +667,14 @@ public final class UgreenNasClient {
         }
     }
 
-    private static SmbConfig smbConfig() {
+    static SmbConfig smbConfig() {
         return SmbConfig.builder()
-                .withTimeout(10, TimeUnit.SECONDS)
-                .withSoTimeout(15, TimeUnit.SECONDS)
+                .withTimeout(15, TimeUnit.SECONDS)
+                .withSoTimeout(30, TimeUnit.SECONDS)
                 .build();
     }
 
-    private static AuthenticationContext smbAuth(NasConfig config) {
+    static AuthenticationContext smbAuth(NasConfig config) {
         if (TextUtils.isEmpty(config.username)) return AuthenticationContext.anonymous();
         return new AuthenticationContext(config.username, config.password.toCharArray(), "");
     }
@@ -748,7 +748,7 @@ public final class UgreenNasClient {
 
     // ==================== HTTP Clients (LAN self-signed TLS only) ====================
 
-    private static OkHttpClient getBrowseClient() {
+    static OkHttpClient getBrowseClient() {
         if (browseClient == null) {
             synchronized (UgreenNasClient.class) {
                 if (browseClient == null) {
@@ -759,7 +759,7 @@ public final class UgreenNasClient {
         return browseClient;
     }
 
-    private static OkHttpClient getStreamClient() {
+    static OkHttpClient getStreamClient() {
         if (streamClient == null) {
             synchronized (UgreenNasClient.class) {
                 if (streamClient == null) {
@@ -890,6 +890,8 @@ public final class UgreenNasClient {
             case "webm" -> "video/webm";
             case "mov" -> "video/quicktime";
             case "ts", "m2ts" -> "video/mp2t";
+            case "m3u8" -> "application/vnd.apple.mpegurl";
+            case "m4s" -> "video/iso.segment";
             case "avi" -> "video/x-msvideo";
             case "flv" -> "video/x-flv";
             case "wmv" -> "video/x-ms-wmv";
@@ -922,7 +924,7 @@ public final class UgreenNasClient {
         return cleaned;
     }
 
-    private static String joinPath(String base, String rel) {
+    static String joinPath(String base, String rel) {
         String b = normalizeRelativePath(base);
         String r = normalizeRelativePath(rel);
         if (b.isEmpty()) return r;
@@ -930,7 +932,7 @@ public final class UgreenNasClient {
         return b + "/" + r;
     }
 
-    private static String parentOf(String rel) {
+    public static String parentOf(String rel) {
         if (TextUtils.isEmpty(rel)) return "";
         int slash = rel.lastIndexOf('/');
         return slash > 0 ? rel.substring(0, slash) : "";
@@ -992,7 +994,7 @@ public final class UgreenNasClient {
         }
     }
 
-    private static String friendlyNetError(Throwable e) {
+    static String friendlyNetError(Throwable e) {
         String msg = e.getMessage();
         if (msg == null || msg.isEmpty()) return "网络连接超时，请确认设备在同一局域网";
         String lower = msg.toLowerCase(Locale.ROOT);
@@ -1030,7 +1032,7 @@ public final class UgreenNasClient {
         return (la - ia) - (lb - ib);
     }
 
-    private static void closeQuietly(AutoCloseable c) {
+    static void closeQuietly(AutoCloseable c) {
         if (c == null) return;
         try {
             c.close();

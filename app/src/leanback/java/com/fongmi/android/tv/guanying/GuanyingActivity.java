@@ -56,8 +56,11 @@ import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.event.ServerEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.impl.SiteListener;
+import com.fongmi.android.tv.nas.NasCacheManager;
+import com.fongmi.android.tv.nas.NasCacheStore;
 import com.fongmi.android.tv.nas.UgreenNasClient;
 import com.fongmi.android.tv.nas.UgreenNasStore;
+import com.fongmi.android.tv.nas.UgreenNasWriter;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.service.DLNARendererService;
 import com.fongmi.android.tv.service.PlaybackService;
@@ -119,10 +122,11 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     private static final Set<String> INDEPENDENT = Set.of(
             "heroResume", "suggest", "themeGet", "themeSet", "cacheInfo", "cacheClear",
             "liveSourcesGet", "liveSourceSelect", "liveSourceAdd", "liveSourceRemove",
-            "nasList", "nasDelete"
+            "nasList", "nasDelete", "nasCacheList", "nasCacheAction", "nasCacheLookup"
     );
     private static final Set<String> NAS_ASYNC_OPS = Set.of(
-            "nasScan", "nasTest", "nasSave", "nasBrowse", "nasPlay"
+            "nasScan", "nasTest", "nasTestWrite", "nasSave", "nasBrowse", "nasPlay",
+            "nasCacheEnqueue", "nasCachePlay"
     );
     private final ExecutorService localReads = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(16), new ThreadPoolExecutor.CallerRunsPolicy());
@@ -295,6 +299,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         catalog = new GuanyingCatalog(this);
         library = new GuanyingLibrary(this, catalog);
         GuanyingSwitchLines.attach(this, catalog, library);
+        attachNasCacheResolver();
         library.setOnShelfChanged(() -> refreshIfVisible(false));
         pendingIntent = state == null ? getIntent() : null;
         pendingSearch = state == null ? null : state.getString("externalSearch");
@@ -584,7 +589,12 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
                 LiveConfig.get().reloadBuiltInSources();
                 yield liveSourcesState();
             }
-            case "nasList" -> new JSONObject().put("list", UgreenNasStore.listClientJson());
+            case "nasList" -> {
+                UgreenNasStore.NasConfig def = UgreenNasStore.defaultCacheNas();
+                yield new JSONObject()
+                        .put("list", UgreenNasStore.listClientJson())
+                        .put("defaultCacheNasId", def == null ? "" : def.id);
+            }
             case "nasScan" -> UgreenNasClient.scanLan();
             case "nasTest" -> {
                 UgreenNasStore.NasConfig cfg = args.has("id") && TextUtils.isEmpty(args.optString("host"))
@@ -593,17 +603,31 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
                 if (cfg == null) throw new IllegalArgumentException("未找到该绿联 NAS 配置");
                 yield UgreenNasClient.testConnection(cfg);
             }
+            case "nasTestWrite" -> {
+                UgreenNasStore.NasConfig cfg = args.has("id") && TextUtils.isEmpty(args.optString("host"))
+                        ? UgreenNasStore.get(args.optString("id"))
+                        : UgreenNasStore.fromArgs(args);
+                if (cfg == null) throw new IllegalArgumentException("未找到该绿联 NAS 配置");
+                yield UgreenNasWriter.testWritePermission(cfg, args.optString("cacheDir", cfg.cacheDir));
+            }
             case "nasSave" -> {
                 UgreenNasStore.NasConfig cfg = UgreenNasStore.fromArgs(args);
                 if (args.optBoolean("verify", true)) UgreenNasClient.testConnection(cfg);
                 UgreenNasStore.NasConfig saved = UgreenNasStore.save(cfg);
+                UgreenNasStore.NasConfig def = UgreenNasStore.defaultCacheNas();
                 yield new JSONObject()
                         .put("saved", saved.toClientJson())
+                        .put("defaultCacheNasId", def == null ? "" : def.id)
                         .put("list", UgreenNasStore.listClientJson());
             }
             case "nasDelete" -> {
-                UgreenNasStore.delete(args.optString("id"));
-                yield new JSONObject().put("list", UgreenNasStore.listClientJson());
+                String delId = args.optString("id");
+                UgreenNasStore.delete(delId);
+                NasCacheManager.get().onNasDeleted(delId);
+                UgreenNasStore.NasConfig def = UgreenNasStore.defaultCacheNas();
+                yield new JSONObject()
+                        .put("list", UgreenNasStore.listClientJson())
+                        .put("defaultCacheNasId", def == null ? "" : def.id);
             }
             case "nasBrowse" -> {
                 UgreenNasStore.NasConfig cfg = UgreenNasStore.get(args.optString("id"));
@@ -611,6 +635,11 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
                 yield UgreenNasClient.browse(cfg, args.optString("path", "")).toJson();
             }
             case "nasPlay" -> playNasVideo(args);
+            case "nasCacheEnqueue" -> enqueueNasCache(args);
+            case "nasCacheList" -> NasCacheManager.get().snapshotJson();
+            case "nasCacheAction" -> NasCacheManager.get().action(args.optString("action"), args.optString("taskId"));
+            case "nasCacheLookup" -> lookupNasCache(args);
+            case "nasCachePlay" -> playNasCachedVideo(args);
             case "category" -> catalog.category(args.getString("group"), args.optString("sub"), Math.max(1, args.optInt("page", 1)), args.optBoolean("refresh"));
             case "search" -> catalog.search(args.getString("query"), Math.max(1, args.optInt("page", 1)));
             case "detailStart" -> catalog.discovery.start(Long.parseLong(requestId), args);
@@ -719,6 +748,138 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         String flagName = "绿联 NAS · " + cfg.protocolLabel();
         DirectPlayback direct = DirectPlayback.captureNas("ugreen_nas", cfg.name, vodId, flagName, vodTitle, poster, dir.videos);
         if (direct == null) throw new IllegalStateException("无法创建绿联 NAS 播放列表");
+        String token = direct.save();
+        UgreenNasClient.VideoItem selected = target;
+        long startPos = com.fongmi.android.tv.setting.PlayerSetting.isAutoResume() && selected.positionMs >= 3000L
+                ? selected.positionMs : -1L;
+        return launchNative(null, () -> {
+            PlaybackService.catalogLaunchingPlayer(this);
+            VideoActivity.startEpisode(
+                    this, "ugreen_nas", vodId, vodTitle, poster, 0, flagName, selected.displayName, selected.streamUrl, startPos, token
+            );
+        });
+    }
+
+    private NasCacheManager.StreamResolver nasCacheResolver;
+
+    private void attachNasCacheResolver() {
+        nasCacheResolver = task -> {
+            if (!TextUtils.isEmpty(task.mediaUrl)) {
+                return new NasCacheManager.ResolvedStream(task.mediaUrl, task.headers, task.subs);
+            }
+            if (!TextUtils.isEmpty(task.sourceId) && !TextUtils.isEmpty(task.siteKey) && !TextUtils.isEmpty(task.rawEpisodeUrl)) {
+                Lock lock = sourceLock.writeLock();
+                lock.lockInterruptibly();
+                try {
+                    GuanyingCatalog.Session owner = catalog.openSiteForPlay(task.sourceId, task.siteKey);
+                    Result res = catalog.readResident(owner, () -> SiteApi.playerContent(task.siteKey, task.flag, task.rawEpisodeUrl));
+                    return NasCacheManager.fromPlayerResult(res);
+                } finally {
+                    lock.unlock();
+                }
+            }
+            if (task.rawEpisodeUrl.startsWith("http://") || task.rawEpisodeUrl.startsWith("https://")) {
+                return new NasCacheManager.ResolvedStream(task.rawEpisodeUrl, task.headers, task.subs);
+            }
+            throw new IllegalStateException("未能解析到可缓存的视频地址，请切换直连或网盘线路");
+        };
+        NasCacheManager.get().setStreamResolver(nasCacheResolver);
+    }
+
+    private JSONObject enqueueNasCache(JSONObject args) throws Exception {
+        String nasId = args.optString("nasId", "").trim();
+        UgreenNasStore.NasConfig cfg = TextUtils.isEmpty(nasId) ? UgreenNasStore.defaultCacheNas() : UgreenNasStore.get(nasId);
+        if (cfg == null) {
+            throw new IllegalArgumentException("尚未配置绿联 NAS，请先前往左侧「绿联 NAS」添加设备");
+        }
+        UgreenNasStore.setDefaultCacheNasId(cfg.id);
+
+        List<NasCacheStore.CacheTask> tasks = args.optBoolean("isLocal", false)
+                ? library.buildLocalCacheTasks(args, cfg)
+                : catalog.discovery.buildCacheTasks(args, cfg);
+        return NasCacheManager.get().enqueue(tasks);
+    }
+
+    private JSONObject lookupNasCache(JSONObject args) throws JSONException {
+        String title = args.optString("title", "");
+        String group = args.optString("group", "");
+        String meta = args.optString("meta", "");
+        String workKey = args.optString("workKey", "");
+        if (TextUtils.isEmpty(workKey) && !TextUtils.isEmpty(title)) {
+            workKey = WorkMatcher.work(title, group, meta).key();
+        }
+        List<NasCacheStore.CachedEntry> entries = NasCacheStore.findMatches(workKey, title);
+        JSONArray arr = new JSONArray();
+        for (NasCacheStore.CachedEntry e : entries) arr.put(e.toJson());
+        UgreenNasStore.NasConfig def = UgreenNasStore.defaultCacheNas();
+        return new JSONObject()
+                .put("nasConfigured", def != null)
+                .put("defaultNasId", def == null ? "" : def.id)
+                .put("defaultNasName", def == null ? "" : def.name)
+                .put("workKey", workKey)
+                .put("count", entries.size())
+                .put("entries", arr);
+    }
+
+    private JSONObject playNasCachedVideo(JSONObject args) throws Exception {
+        String nasId = args.optString("nasId", "").trim();
+        String relPath = UgreenNasClient.normalizeRelativePath(args.optString("relPath", ""));
+        String targetDir = UgreenNasClient.normalizeRelativePath(args.optString("targetDir", ""));
+        String title = args.optString("title", "").trim();
+        String episodeName = args.optString("episodeName", "").trim();
+        if (TextUtils.isEmpty(nasId) || TextUtils.isEmpty(relPath)) {
+            throw new IllegalArgumentException("缺少 NAS 缓存文件路径");
+        }
+        UgreenNasStore.NasConfig cfg = UgreenNasStore.get(nasId);
+        if (cfg == null) throw new IllegalArgumentException("该绿联 NAS 配置已移除");
+        Server.get().start();
+        if (TextUtils.isEmpty(targetDir)) targetDir = UgreenNasClient.parentOf(relPath);
+
+        // Try browsing the work folder so adjacent cached episodes + posters + subtitles all join the playlist!
+        List<UgreenNasClient.VideoItem> playlist = new java.util.ArrayList<>();
+        String folderPoster = "";
+        UgreenNasClient.VideoItem target = null;
+        try {
+            UgreenNasClient.BrowseResult dir = UgreenNasClient.browse(cfg, targetDir);
+            folderPoster = dir.folderPoster;
+            playlist.addAll(dir.videos);
+            for (UgreenNasClient.VideoItem v : dir.videos) {
+                if (relPath.equals(v.path)) {
+                    target = v;
+                    break;
+                }
+            }
+        } catch (Exception ignored) {
+            // Folder browse may fail if path is inside an .hls subfolder; construct item directly below.
+        }
+
+        if (target == null) {
+            if (!UgreenNasWriter.exists(cfg, relPath)) {
+                NasCacheStore.removeIndexEntry(nasId, relPath);
+                throw new IllegalStateException("该缓存文件在绿联 NAS 上已不存在，已自动清理失效记录");
+            }
+            String baseAddr = Server.get().getAddress(true);
+            String streamUrl = UgreenNasClient.buildProxyUrl(baseAddr, "/nas/stream", cfg.id, relPath);
+            String posterUrl = folderPoster;
+            if (TextUtils.isEmpty(posterUrl) && !TextUtils.isEmpty(targetDir) && UgreenNasWriter.exists(cfg, targetDir + "/poster.jpg")) {
+                posterUrl = UgreenNasClient.buildProxyUrl(baseAddr, "/nas/art", cfg.id, targetDir + "/poster.jpg");
+            }
+            long[] prog = UgreenNasStore.getProgress(cfg.id, relPath);
+            String display = !TextUtils.isEmpty(episodeName) ? episodeName : (!TextUtils.isEmpty(title) ? title : relPath);
+            String ext = UgreenNasClient.extensionOf(relPath).toUpperCase(Locale.ROOT);
+            target = new UgreenNasClient.VideoItem(
+                    relPath, display, relPath, 0L, ext, posterUrl, streamUrl,
+                    prog[0], prog[1], List.of("NAS 缓存"), List.of()
+            );
+            playlist.add(target);
+        }
+
+        String vodTitle = !TextUtils.isEmpty(title) ? title : target.displayName;
+        String vodId = "ugreen:" + cfg.id + ":" + (TextUtils.isEmpty(targetDir) ? relPath : targetDir);
+        String poster = !TextUtils.isEmpty(target.poster) ? target.poster : folderPoster;
+        String flagName = "绿联 NAS · 本地缓存";
+        DirectPlayback direct = DirectPlayback.captureNas("ugreen_nas", cfg.name, vodId, flagName, vodTitle, poster, playlist);
+        if (direct == null) throw new IllegalStateException("无法创建绿联 NAS 缓存播放列表");
         String token = direct.save();
         UgreenNasClient.VideoItem selected = target;
         long startPos = com.fongmi.android.tv.setting.PlayerSetting.isAutoResume() && selected.positionMs >= 3000L
@@ -1278,6 +1439,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         localReads.shutdownNow();
         remoteSuggestions.shutdownNow();
         GuanyingSwitchLines.detach(this);
+        NasCacheManager.get().clearStreamResolver(nasCacheResolver);
         if (catalog != null) catalog.close();
         if (library != null) library.close();
         if (web != null) {
