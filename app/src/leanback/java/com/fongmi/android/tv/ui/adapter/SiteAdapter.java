@@ -207,18 +207,26 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
 
         void bind(Site item) {
             this.item = item;
+            String displayName = formatDisplayName(item.getName());
             if (actionBinding != null) {
-                actionBinding.text.setText(item.getName());
+                actionBinding.text.setText(displayName);
                 actionBinding.health.setBackgroundTintList(ColorStateList.valueOf(SiteHealthStore.getColor(item)));
                 actionBinding.check.setChecked(getChecked(item));
                 actionBinding.text.setSelected(item.isSelected());
                 actionBinding.getRoot().setSelected(item.isSelected());
             } else {
-                switchBinding.text.setText(item.getName());
+                switchBinding.text.setText(displayName);
                 switchBinding.health.setBackgroundTintList(ColorStateList.valueOf(SiteHealthStore.getColor(item)));
                 switchBinding.text.setSelected(item.isSelected());
                 switchBinding.getRoot().setSelected(item.isSelected());
             }
+        }
+
+        private String formatDisplayName(String raw) {
+            if (raw == null) return "";
+            String cleaned = raw.replaceAll("^[\\p{So}\\p{Cs}\\uFE0F\\u200D\\s┃|丨｜·•\\-_]+", "").trim();
+            cleaned = cleaned.replaceAll("[┃｜]", " · ").replaceAll("\\s{2,}", " ").trim();
+            return cleaned.isEmpty() ? raw.trim() : cleaned;
         }
 
         private boolean isSelected() {

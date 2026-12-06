@@ -40,6 +40,7 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.DanmakuApi;
 import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.ui.custom.CustomRecyclerView;
 import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.Notify;
@@ -178,7 +179,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         root.setPadding(dp(24), dp(22), dp(24), dp(24));
         root.setClipChildren(false);
         root.setClipToPadding(false);
-        root.setBackground(round(Color.parseColor("#F226282C"), 10, Color.TRANSPARENT));
+        root.setBackground(round(Color.parseColor("#EE16181E"), 14, Color.parseColor("#24FFFFFF")));
         root.addView(createTitleView(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)));
         root.addView(createSearchRow(), createTopParams(16));
         root.addView(createSourceScroller(), createTopParams(14));
@@ -232,13 +233,16 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     private MaterialTextView createSearchButton() {
         MaterialTextView view = new MaterialTextView(requireContext());
         view.setText(R.string.play_search);
-        view.setTextColor(Color.WHITE);
+        view.setTextColor(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_focused}, new int[]{}},
+                new int[]{Color.parseColor("#0A0C12"), Color.parseColor("#F5F6FA")}
+        ));
         view.setTextSize(Util.isLeanback() ? 16 : 14);
         view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         view.setGravity(Gravity.CENTER);
         view.setClickable(true);
         view.setFocusable(true);
-        view.setBackground(buttonBackground("#FF1A73E8", "#CC1A73E8", 7));
+        view.setBackground(buttonBackground("#FFF5F6FA", "#26FFFFFF", 10));
         return view;
     }
 
@@ -326,7 +330,15 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     private void onItemClick(Danmaku item) {
         restoreParent = false;
         if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "search item click selected=%s name=%s url=%s", item.isSelected(), item.getName(), item.getUrl());
-        if (player != null) player.setDanmaku(item.isSelected() ? Danmaku.empty() : item);
+        if (player != null) {
+            boolean turningOff = item.isSelected();
+            if (!turningOff) {
+                DanmakuSetting.putLoad(true);
+                DanmakuSetting.putShow(true);
+                player.setDanmakuEnabled(true);
+            }
+            player.setDanmaku(turningOff ? Danmaku.empty() : item);
+        }
         dismiss();
     }
 
@@ -524,32 +536,32 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
 
     private Drawable sourceBackground() {
         GradientDrawable selected = new GradientDrawable();
-        selected.setColor(Color.parseColor("#FF1A73E8"));
-        selected.setCornerRadius(dp(7));
-        selected.setStroke(dp(1), Color.parseColor("#806FA8FF"));
+        selected.setColor(Color.parseColor("#38FFFFFF"));
+        selected.setCornerRadius(dp(10));
+        selected.setStroke(dp(1), Color.parseColor("#66FFFFFF"));
 
         GradientDrawable focused = new GradientDrawable();
-        focused.setColor(Color.parseColor("#663A7AFE"));
-        focused.setCornerRadius(dp(7));
-        focused.setStroke(dp(2), Color.WHITE);
+        focused.setColor(Color.parseColor("#FFF5F6FA"));
+        focused.setCornerRadius(dp(10));
+        focused.setStroke(dp(1), Color.WHITE);
 
         GradientDrawable normal = new GradientDrawable();
-        normal.setColor(Color.parseColor("#2EFFFFFF"));
-        normal.setCornerRadius(dp(7));
+        normal.setColor(Color.parseColor("#1AFFFFFF"));
+        normal.setCornerRadius(dp(10));
         normal.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
 
         return new android.graphics.drawable.StateListDrawable() {{
             addState(new int[]{android.R.attr.state_focused, android.R.attr.state_selected}, focused);
-            addState(new int[]{android.R.attr.state_selected}, selected);
             addState(new int[]{android.R.attr.state_focused}, focused);
+            addState(new int[]{android.R.attr.state_selected}, selected);
             addState(new int[]{}, normal);
         }};
     }
 
     private ColorStateList sourceTextColor() {
         return new ColorStateList(
-                new int[][]{new int[]{android.R.attr.state_selected}, new int[]{android.R.attr.state_focused}, new int[]{}},
-                new int[]{Color.WHITE, Color.WHITE, Color.parseColor("#E6FFFFFF")});
+                new int[][]{new int[]{android.R.attr.state_focused}, new int[]{android.R.attr.state_selected}, new int[]{}},
+                new int[]{Color.parseColor("#0A0C12"), Color.WHITE, Color.parseColor("#D9FFFFFF")});
     }
 
     @Override
@@ -635,7 +647,10 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
                 this.text.setSingleLine(true);
                 this.text.setEllipsize(TextUtils.TruncateAt.MARQUEE);
                 this.text.setTextSize(Util.isLeanback() ? 16 : 14);
-                this.text.setTextColor(Color.parseColor("#E6FFFFFF"));
+                this.text.setTextColor(new ColorStateList(
+                        new int[][]{new int[]{android.R.attr.state_focused}, new int[]{}},
+                        new int[]{Color.parseColor("#0A0C12"), Color.parseColor("#F0FFFFFF")}
+                ));
                 this.text.setClickable(true);
                 this.text.setFocusable(true);
                 this.text.setOnClickListener(this);
@@ -656,9 +671,9 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         }
 
         private static Drawable rowBackground(Context context, boolean selected) {
-            GradientDrawable selectedDrawable = row(Color.parseColor("#2E1A73E8"), Color.parseColor("#801A73E8"), context);
-            GradientDrawable focusedDrawable = row(Color.parseColor("#333A7AFE"), Color.WHITE, context);
-            GradientDrawable normalDrawable = row(Color.parseColor("#18FFFFFF"), Color.parseColor("#24FFFFFF"), context);
+            GradientDrawable selectedDrawable = row(Color.parseColor("#33FFFFFF"), Color.parseColor("#66FFFFFF"), context);
+            GradientDrawable focusedDrawable = row(Color.parseColor("#FFF5F6FA"), Color.WHITE, context);
+            GradientDrawable normalDrawable = row(Color.parseColor("#16FFFFFF"), Color.parseColor("#22FFFFFF"), context);
             return new android.graphics.drawable.StateListDrawable() {{
                 addState(new int[]{android.R.attr.state_focused}, focusedDrawable);
                 addState(new int[]{android.R.attr.state_selected}, selectedDrawable);

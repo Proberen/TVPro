@@ -123,9 +123,19 @@ public class LiveConfig extends BaseConfig {
             initLive(config, new JsonObject());
             return;
         }
-        String json = Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
-        if (Json.isObj(json)) checkJson(config, Json.parse(json).getAsJsonObject());
-        else parseText(config, json);
+        String normalizedUrl = TvProLiveSources.normalizeUrl(config.getUrl());
+        if (!normalizedUrl.equals(config.getUrl())) {
+            config.setUrl(normalizedUrl);
+            config.save();
+        }
+        try {
+            String json = Decoder.getJson(UrlUtil.convert(normalizedUrl), TAG);
+            if (Json.isObj(json)) checkJson(config, Json.parse(json).getAsJsonObject());
+            else parseText(config, json);
+        } catch (Throwable e) {
+            e.printStackTrace();
+            initLive(config, new JsonObject());
+        }
     }
 
     @Override
@@ -204,9 +214,17 @@ public class LiveConfig extends BaseConfig {
     private void finishLive(Config config, String spider) {
         CustomCspSetting.inject(getLives(), spider);
         getLives().removeIf(Live::isEmpty);
-        Map<String, Live> items = Live.findAll().stream().collect(Collectors.toMap(Live::getName, Function.identity()));
+        setLives(TvProLiveSources.merge(getLives()));
+        Map<String, Live> items = Live.findAll().stream().collect(Collectors.toMap(Live::getName, Function.identity(), (a, b) -> a));
         getLives().forEach(live -> live.sync(items.get(live.getName())));
-        setHome(config, getLives().isEmpty() ? new Live() : getLives().stream().filter(item -> item.getName().equals(config.getHome())).findFirst().orElse(getLives().get(0)), false);
+        String preferred = TvProLiveSources.getSelectedName();
+        String fallbackName = !TextUtils.isEmpty(preferred)
+                ? preferred
+                : (TvProLiveSources.isBrokenLegacyDefault(config.getHome()) ? TvProLiveSources.PRIMARY_NAME : config.getHome());
+        Live chosen = getLives().isEmpty()
+                ? new Live()
+                : getLives().stream().filter(item -> item.getName().equals(fallbackName)).findFirst().orElse(getLives().get(0));
+        setHome(config, chosen, false);
     }
 
     public void setKeep(Channel channel) {
@@ -288,9 +306,28 @@ public class LiveConfig extends BaseConfig {
         home = live;
         home.setSelected(true);
         config.setHome(home.getName());
-        if (save) config.save();
+        if (save) {
+            config.save();
+            if (!home.isEmpty()) TvProLiveSources.setSelectedName(home.getName());
+        }
         getLives().forEach(item -> item.setSelected(home));
         if (!save && (home.isBoot() || LiveSetting.isBoot())) ConfigEvent.boot();
+    }
+
+    public void reloadBuiltInSources() {
+        List<Live> remote = new ArrayList<>();
+        for (Live item : getLives()) {
+            if (!TvProLiveSources.isBuiltIn(item.getName()) && !TvProLiveSources.isCustom(item.getName())) {
+                remote.add(item);
+            }
+        }
+        setLives(TvProLiveSources.merge(remote));
+        String preferred = TvProLiveSources.getSelectedName();
+        Live chosen = getLives().stream()
+                .filter(item -> item.getName().equals(preferred))
+                .findFirst()
+                .orElse(getLives().isEmpty() ? new Live() : getLives().get(0));
+        setHome(getConfig(), chosen, false);
     }
 
     private static class Loader {

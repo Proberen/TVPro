@@ -230,12 +230,24 @@ public class Live {
         return TextUtils.isEmpty(ua) ? "" : ua;
     }
 
+    public void setUa(String ua) {
+        this.ua = ua;
+    }
+
     public String getOrigin() {
         return TextUtils.isEmpty(origin) ? "" : origin;
     }
 
+    public void setOrigin(String origin) {
+        this.origin = origin;
+    }
+
     public String getReferer() {
         return TextUtils.isEmpty(referer) ? "" : referer;
+    }
+
+    public void setReferer(String referer) {
+        this.referer = referer;
     }
 
     public String getTimeZone() {

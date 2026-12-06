@@ -34,8 +34,8 @@
     if (node._revealAnim) {
       try { node._revealAnim.cancel(); } catch (ignored) {}
     }
-    node._revealAnim = node.animate([{ opacity: .88, transform: side ? 'translateX(6px)' : 'translateY(4px)' },
-      { opacity: 1, transform: 'none' }], { duration: 95, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+    node._revealAnim = node.animate([{ opacity: .82, transform: side ? 'translateX(14px)' : 'translateY(10px)' },
+      { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.22, 1, .36, 1)' });
   }
 
   function release() {

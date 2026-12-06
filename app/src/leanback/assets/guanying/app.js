@@ -23,9 +23,12 @@
   var suggestionSeq = 0;
   var rankGroup = { id: 'douban_rank', name: '豆瓣榜单', subs: [] };
   var tabs = { home: page('home'), category: page('category'), search: page('search'), more: page('more') };
-  var libraryTabs = { keep: page('library'), history: page('library') };
+  var libraryTabs = { keep: page('library'), history: page('library'), following: page('library') };
   libraryTabs.keep.section = 'keep';
   libraryTabs.history.section = 'history';
+  libraryTabs.following.section = 'following';
+  var heroState = { index: 0, preview: null, timer: 0, previewTimer: 0 };
+  var SEARCH_HISTORY_KEY = 'tvpro_search_history_v1';
   var topLevelTabs = { home: true, category: true, search: true, more: true };
   var view = tabs.home;
   var stack = [];
@@ -64,17 +67,17 @@
   };
   function paneFor(v) { return (v && panes[v.kind]) || panes.stage; }
   var featureGroups = [
-    { label: '观影空间', items: [
-      { id: 'live', label: '直播频道', icon: 'M3 5h18v13H3z M8 21h8 M10 9l5 3-5 3z' },
-      { id: 'history', label: '播放历史', icon: 'M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l3 2' },
-      { id: 'keep', label: '我的收藏', icon: 'M6 3h12v18l-6-4-6 4z' },
-      { id: 'files', label: '本地文件', icon: 'M3 6h7l2 3h9v11H3z' }
-    ] },
-    { label: '互联与设置', items: [
-      { id: 'settings', label: '设置中心', icon: 'M3 6h5m5 0h8 M3 12h11m5 0h2 M3 18h2m5 0h11 M8 3v6 M16 9v6 M7 15v6' },
+    { label: '媒体工具', items: [
+      { id: 'files', label: '本地文件', icon: 'M3 6h7l2 3h9v11H3z' },
       { id: 'cast', label: '投屏接收', icon: 'M3 9V4h18v15h-7 M3 15a5 5 0 0 1 5 5 M3 11a9 9 0 0 1 9 9 M3 19v1h1' },
       { id: 'push', label: '链接推送', icon: 'M10 14l4-4 M8 15l-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0 M13 16a3 3 0 0 0 4 0l4-4a3 3 0 0 0-4-4l-1 1' },
       { id: 'sites', label: '当前站点', icon: 'M3 5h18v14H3z M3 9h18 M7 13h3m3 0h4' }
+    ] },
+    { label: '偏好与管理', items: [
+      { id: 'settings', label: '设置中心', icon: 'M3 6h5m5 0h8 M3 12h11m5 0h2 M3 18h2m5 0h11 M8 3v6 M16 9v6 M7 15v6' },
+      { id: 'live-sources', label: '直播源管理', icon: 'M3 5h18v13H3z M8 21h8 M10 9l5 3-5 3z' },
+      { id: 'danmaku-settings', label: '弹幕设置', icon: 'M4 5h16a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 17h-5l-3 3-3-3H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 5z M7 9.5h6 M7 13h9' },
+      { id: 'updates', label: '检查更新', icon: 'M12 3v12 M7 10l5 5 5-5 M5 19h14' }
     ] }
   ];
   var sourceScoped = { home: true, category: true, search: true, detail: true, shelf: true, follow: true, play: true,
@@ -222,17 +225,22 @@
     };
     if (onload) img.onload = function () { onload(img); };
     img.src = urls[0];
+    return img;
   }
 
-  function backdrop(parent, item, detail) {
-    var frame = append(parent, 'div', 'backdrop');
+  function backdrop(parent, item, detail, animate) {
+    var frame = append(parent, 'div', 'backdrop' + (animate ? ' hero-enter' : ''));
     frame.setAttribute('aria-hidden', 'true');
     var d = detail || {};
     var wide = d.backdrop || item.backdrop;
     var poster = item.artworkFallback || d.artworkFallback;
-    image(frame, [wide, d.artworkHero || item.artworkHero, poster, d.poster, item.poster], true, function (img) {
+    var candidates = [wide, d.artworkHero || item.artworkHero, poster, d.poster, item.poster];
+    var bg = image(frame, candidates, false);
+    if (bg) bg.className = 'ambient-bg';
+    var art = image(frame, candidates, true, function (img) {
       frame.classList.toggle('portrait', img.naturalWidth < 960 || img.naturalWidth < img.naturalHeight * 1.25);
     });
+    if (art) art.className = 'hero-art';
     return frame;
   }
 
@@ -315,6 +323,7 @@
       });
     node.setAttribute('data-item', identity);
     node.setAttribute('data-zone', zone);
+    node.itemData = item;
     var art = append(node, 'span', 'art');
     var title = nameOf(item);
     append(art, 'span', 'placeholder', title).setAttribute('aria-hidden', 'true');
@@ -390,6 +399,9 @@
   function resetResources() {
     home = { status: 'idle', error: '', items: [], groups: [], feature: null, detail: null, featureStatus: 'idle' };
     shelf = { status: 'idle', error: '', watch: [], following: [] };
+    heroState.index = 0;
+    heroState.preview = null;
+    clearHeroTimer();
     playedKey = '';
     returningFromPlayer = false;
     Object.keys(panes).forEach(function (name) { panes[name].textContent = ''; });
@@ -710,6 +722,8 @@
 
   function demand(v) {
     if (v.kind === 'settings' && v.status === 'idle') readSettings(v);
+    if (v.kind === 'settings' && v.section === 'live' && !v.liveStatus) readLiveSources(v);
+    if (v.kind === 'settings' && v.section === 'danmaku' && !v.danmakuStatus) readDanmakuSettings(v);
     if (v.kind === 'settings' && v.section === 'advanced' && !v.cacheStatus) readCache(v);
     if (v.kind === 'cast' && v.status === 'idle') readCast(v);
     if (sources.status !== 'ready') return;
@@ -830,8 +844,7 @@
       v.item.followed = !!data.followed;
       if (v.data) v.data.followed = !!data.followed;
       if (home.feature && home.detail && itemKey(home.feature) === key) home.detail.followed = !!data.followed;
-      if (libraryTabs.keep.section === 'following') libraryTabs.keep.dirty = true;
-      if (libraryTabs.history.section === 'following') libraryTabs.history.dirty = true;
+      if (libraryTabs.following) libraryTabs.following.dirty = true;
       scheduleShelf();
       if (view === v || view.kind === 'home') show();
       if (view === v) toast(data.followed ? '已加入追剧' : '已取消追剧');
@@ -862,16 +875,69 @@
     sourceAction(actions);
   }
 
-  function renderResumeHero(slot, display) {
-    if (slot.signature === heroResume.signature) return;
-    slot.signature = heroResume.signature;
+  function heroSlides() {
+    var slides = [];
+    if (heroResume.record && heroResume.display) {
+      slides.push({ kind: 'resume', record: heroResume.record, display: heroResume.display, item: heroResume.record.item });
+    }
+    var rec = array(home.items).filter(valid);
+    for (var i = 0; i < rec.length && slides.length < 6; i++) {
+      var candidate = rec[i];
+      if (slides.some(function (s) { return s.item && sameWork(s.item, candidate); })) continue;
+      slides.push({ kind: 'item', item: candidate });
+    }
+    return slides;
+  }
+
+  function clearHeroTimer() {
+    if (heroState.timer) { clearInterval(heroState.timer); heroState.timer = 0; }
+  }
+
+  function syncHeroTimer() {
+    clearHeroTimer();
+    var slides = heroSlides();
+    if (view !== tabs.home || modal || document.hidden || heroState.preview || slides.length <= 1) return;
+    heroState.timer = setInterval(function () {
+      var currentSlides = heroSlides();
+      if (view !== tabs.home || modal || document.hidden || heroState.preview || currentSlides.length <= 1) return;
+      var shelvesNode = panes.home.querySelector('.shelves');
+      if (shelvesNode && shelvesNode.contains(document.activeElement)) return;
+      heroState.index = (heroState.index + 1) % currentSlides.length;
+      renderHome();
+    }, 6800);
+  }
+
+  function advanceHeroSlide() {
+    var slides = heroSlides();
+    heroState.preview = null;
+    if (slides.length > 1) heroState.index = (heroState.index + 1) % slides.length;
+    renderHome();
+    focusKey('feature-next');
+    syncHeroTimer();
+  }
+
+  function renderHeroDots(feature, count, activeIdx) {
+    if (count <= 1) return;
+    var dots = append(feature, 'div', 'hero-dots');
+    dots.setAttribute('aria-hidden', 'true');
+    for (var i = 0; i < count; i++) {
+      append(dots, 'span', 'hero-dot' + (i === activeIdx ? ' active' : ''));
+    }
+  }
+
+  function renderResumeHero(slot, display, slideCount, slideIdx, animate) {
+    var sig = heroResume.signature + '|' + slideCount + '|' + slideIdx;
+    if (slot.signature === sig) return;
+    slot.signature = sig;
     var identity = display.identity;
     var ui = slot.resume;
-    if (!ui || ui.identity !== identity) {
+    var hadFocus = slot.contains(document.activeElement);
+    var oldKey = hadFocus ? document.activeElement.getAttribute('data-key') : '';
+    if (!ui || ui.identity !== identity || ui.slideCount !== slideCount) {
       slot.textContent = '';
-      ui = slot.resume = { identity: identity };
+      ui = slot.resume = { identity: identity, slideCount: slideCount };
       ui.hero = append(slot, 'section', 'hero');
-      var feature = append(ui.hero, 'div', 'feature');
+      var feature = append(ui.hero, 'div', 'feature' + (animate ? ' feature-enter' : ''));
       ui.title = append(feature, 'h1');
       ui.meta = append(feature, 'div', 'metadata');
       ui.meter = append(feature, 'div', 'resume-progress');
@@ -883,11 +949,16 @@
         var current = currentResume(identity);
         if (current) openResumeDetail(current, str(current.episodeKey));
       });
+      if (slideCount > 1) {
+        button(actions, 'feature-next', '换一部推荐', 'pill', advanceHeroSlide);
+      }
+      renderHeroDots(feature, slideCount, slideIdx);
+      focusIndex = null;
     }
     var artKey = JSON.stringify(display.artwork);
     if (ui.artKey !== artKey) {
       if (ui.art) ui.art.remove();
-      ui.art = backdrop(ui.hero, heroResume.record.item);
+      ui.art = backdrop(ui.hero, heroResume.record.item, null, animate);
       ui.hero.insertBefore(ui.art, ui.hero.firstChild);
       ui.artKey = artKey;
     }
@@ -899,6 +970,9 @@
       text(ui.percent, '已看 ' + display.percent + '%');
     }
     text(ui.play, display.next ? '播放下一集' : '继续播放');
+    if (hadFocus && !modal && view === tabs.home) {
+      moveFocus((oldKey && slot.querySelector('[data-key="' + oldKey + '"]')) || slot.querySelector('[data-key="feature-main"]'));
+    }
   }
 
   function renderHome() {
@@ -909,28 +983,45 @@
       append(pane, 'div', 'shelves');
     }
     var shelves = pane.querySelector('.shelves');
-    if (heroResume.record) {
-      renderResumeHero(heroSlot, heroResume.display);
-      renderShelves(shelves);
-      return;
+    var slides = heroSlides();
+    var preview = heroState.preview;
+    if (preview && !valid(preview)) {
+      preview = heroState.preview = null;
+    }
+    if (!preview && slides.length) {
+      if (heroState.index >= slides.length) heroState.index = 0;
+      var activeSlide = slides[heroState.index];
+      if (activeSlide.kind === 'resume') {
+        renderResumeHero(heroSlot, activeSlide.display, slides.length, heroState.index, !!heroSlot.signature);
+        renderShelves(shelves);
+        syncHeroTimer();
+        return;
+      }
     }
     heroSlot.resume = null;
-    var item = home.feature;
-    var d = home.detail;
+    var slideIdx = slides.length ? heroState.index % slides.length : 0;
+    var item = preview || (slides[slideIdx] && slides[slideIdx].item) || home.feature;
+    var d = item && home.feature && sameWork(item, home.feature) ? home.detail : null;
     var signature = [home.status, home.error, sources.active, sources.status, item && itemKey(item),
+      preview ? 'preview' : ('slide:' + slideIdx + '/' + slides.length),
       home.featureStatus, d && d.playLabel, d && d.targetRoute, d && d.targetEpisode].join('|');
     if (heroSlot.signature !== signature) {
+      var hadHeroFocus = heroSlot.contains(document.activeElement);
+      var oldHeroKey = hadHeroFocus ? document.activeElement.getAttribute('data-key') : '';
+      var animate = !!heroSlot.signature && !!item;
       heroSlot.signature = signature;
       heroSlot.textContent = '';
       if (sources.status !== 'ready' || !sources.active) {
         unavailableSource(append(heroSlot, 'div', 'hero-empty'));
       } else if (item) {
         var hero = append(heroSlot, 'section', 'hero');
-        backdrop(hero, item, d);
-        var feature = append(hero, 'div', 'feature');
+        backdrop(hero, item, d, animate);
+        var feature = append(hero, 'div', 'feature' + (animate ? ' feature-enter' : ''));
+        if (preview) append(feature, 'span', 'hero-preview-tag', '片单预览');
         append(feature, 'h1', '', nameOf(item));
         renderMetaPills(append(feature, 'div', 'metadata'), [d && d.meta || item.meta, d && d.remarks || item.remarks]);
-        append(feature, 'p', 'synopsis', textValue(d && d.description || item.description));
+        var syn = textValue(d && d.description || item.description);
+        if (syn) append(feature, 'p', 'synopsis', syn);
         var actions = row(feature, 'actions');
         var route = d ? routeIndex(d) : -1;
         if (route >= 0 && sources.enabled.indexOf(sources.active) >= 0) {
@@ -942,6 +1033,11 @@
         } else {
           button(actions, 'feature-main', '影片详情', 'pill primary', function () { openDetail(item); });
         }
+        if (slides.length > 1) {
+          button(actions, 'feature-next', '换一部推荐', 'pill', advanceHeroSlide);
+        }
+        if (!preview) renderHeroDots(feature, slides.length, slideIdx);
+        focusIndex = null;
       } else {
         var empty = append(heroSlot, 'div', 'hero-empty');
         if (home.status === 'loading') stateBlock(empty, '正在载入首页', '', true);
@@ -952,13 +1048,18 @@
           button(recovery, 'browse-category', '浏览分类', 'pill', function () { openTab('category'); });
           sourceAction(recovery);
         }
+        focusIndex = null;
+      }
+      if (hadHeroFocus && !modal && view === tabs.home) {
+        moveFocus((oldHeroKey && heroSlot.querySelector('[data-key="' + oldHeroKey + '"]')) || heroSlot.querySelector('[data-key="feature-main"]'));
       }
     }
     renderShelves(shelves);
+    syncHeroTimer();
   }
 
   function renderShelves(lists) {
-    var featured = heroResume.record ? heroResume.record.item : home.feature;
+    var featured = heroResume.record ? heroResume.record.item : null;
     var featuredKey = featured && JSON.stringify([!!heroResume.record, itemKey(featured), str(featured.workKey), lastPlaybackKey(featured)]);
     var missingSource = heroResume.record && (sources.status === 'error' || sources.status === 'ready' && !sources.active);
     var catalogError = heroResume.record && (missingSource ? sources.error || '选择片单' : home.error);
@@ -1071,10 +1172,7 @@
   }
 
   function fetchedLabel(v) {
-    if (!Number.isSafeInteger(v.fetchedAt) || v.fetchedAt <= 0) return '';
-    var date = new Date(v.fetchedAt);
-    if (!isFinite(date.getTime())) return '';
-    return '拉取时间 ' + date.toLocaleString('zh-CN', { hour12: false }) + (v.stale ? ' · 缓存' : '');
+    return v && v.stale ? '离线缓存' : '';
   }
 
   function renderCategory(v) {
@@ -1164,6 +1262,26 @@
     }
   }
 
+  function readSearchHistory() {
+    try {
+      var parsed = JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.map(str).filter(Boolean).slice(0, 10) : [];
+    } catch (e) { return []; }
+  }
+
+  function pushSearchHistory(query) {
+    var clean = str(query).trim();
+    if (!clean) return;
+    var list = readSearchHistory().filter(function (item) { return item !== clean; });
+    list.unshift(clean);
+    if (list.length > 10) list.length = 10;
+    try { localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(list)); } catch (e) {}
+  }
+
+  function clearSearchHistory() {
+    try { localStorage.removeItem(SEARCH_HISTORY_KEY); } catch (e) {}
+  }
+
   function runSearch(v) {
     var query = v.draft.trim();
     if (v.composing || query === v.query && v.status === 'loading') return;
@@ -1172,6 +1290,7 @@
       if (field) moveFocus(field);
       return;
     }
+    pushSearchHistory(query);
     cancelSuggestions(v);
     v.draft = v.query = query;
     var input = panes.search.querySelector('[data-key="query"]');
@@ -1273,6 +1392,56 @@
     });
   }
 
+  function renderSearchDiscovery(results, v) {
+    var history = readSearchHistory();
+    var hotSeen = Object.create(null);
+    var hot = array(home.items).map(nameOf).filter(function (title) {
+      var clean = str(title).trim();
+      if (!clean || hotSeen[clean]) return false;
+      hotSeen[clean] = true;
+      return true;
+    }).slice(0, 8);
+    var sig = JSON.stringify([history, hot]);
+    if (results.discoverySig === sig && !results.resultQuery && !results.unavailable) return;
+    results.discoverySig = sig;
+    results.unavailable = false;
+    results.resultQuery = '';
+    results.textContent = '';
+    if (!history.length && !hot.length) return;
+    var wrap = append(results, 'div', 'search-discovery');
+    if (history.length) {
+      var hSection = append(wrap, 'section', '');
+      var hHead = append(hSection, 'div', 'search-block-head');
+      append(hHead, 'h2', '', '最近搜索');
+      var hChips = row(hSection, 'chip-wrap');
+      history.forEach(function (term, i) {
+        button(hChips, 'hist:' + i, term, 'chip single-line', function () {
+          v.draft = term;
+          runSearch(v);
+        });
+      });
+      button(hChips, 'search-clear-history', '清空记录', 'chip', function () {
+        clearSearchHistory();
+        results.discoverySig = '';
+        renderSearch(v);
+        focusKey('query');
+      });
+    }
+    if (hot.length) {
+      var hotSection = append(wrap, 'section', '');
+      var hotHead = append(hotSection, 'div', 'search-block-head');
+      append(hotHead, 'h2', '', '热门搜索');
+      var hotChips = row(hotSection, 'chip-wrap');
+      hot.forEach(function (term, i) {
+        button(hotChips, 'hot:' + i, term, 'chip single-line', function () {
+          v.draft = term;
+          runSearch(v);
+        });
+      });
+    }
+    focusIndex = null;
+  }
+
   function renderSearch(v) {
     var pane = panes.search;
     var results = pane.querySelector('.search-results');
@@ -1281,21 +1450,21 @@
     if (field && document.activeElement !== field && field.value !== v.draft) field.value = v.draft;
     if (sources.status !== 'ready' || !sources.active) {
       results.resultQuery = '';
+      results.discoverySig = '';
       results.unavailable = true;
       results.textContent = '';
       unavailableSource(results);
     } else if (v.query) {
       results.unavailable = false;
+      results.discoverySig = '';
       if (results.resultQuery !== v.query) {
         results.textContent = '';
         append(results, 'h2', 'section-head', '搜索结果');
         results.resultQuery = v.query;
       }
       listContent(results, v);
-    } else if (results.unavailable || results.resultQuery) {
-      results.unavailable = false;
-      results.resultQuery = '';
-      results.textContent = '';
+    } else {
+      renderSearchDiscovery(results, v);
     }
   }
 
@@ -1325,6 +1494,16 @@
       var library = page('library');
       library.section = feature.id;
       push(library);
+    } else if (feature.id === 'live-sources') {
+      var liveSettings = page('settings');
+      liveSettings.section = 'live';
+      push(liveSettings);
+    } else if (feature.id === 'danmaku-settings') {
+      var dmSettings = page('settings');
+      dmSettings.section = 'danmaku';
+      push(dmSettings);
+    } else if (feature.id === 'updates') {
+      openRelease(true);
     } else if (feature.id === 'files' || feature.id === 'cast' || feature.id === 'settings') push(page(feature.id));
     else if (openNative('openFeature', { feature: feature.id }, function (error) {
       setMoreFeedback(v, error ? '无法打开「' + feature.label + '」。' + error : '');
@@ -1372,7 +1551,73 @@
     if (body.feedback) text(body.feedback, v.feedback || '');
   }
 
-  var settingsSections = { sources: '片单与播放源', accounts: '网盘账号', appearance: '外观与主题色', advanced: '版本、缓存与高级设置' };
+  var settingsSections = {
+    sources: '片单与播放源',
+    live: '直播源管理',
+    danmaku: '弹幕设置',
+    accounts: '网盘账号',
+    appearance: '外观与主题色',
+    advanced: '版本、缓存与高级设置'
+  };
+
+  function readLiveSources(v) {
+    var ticket = v.liveTicket = (v.liveTicket || 0) + 1;
+    v.liveStatus = 'loading';
+    v.liveError = '';
+    request('liveSourcesGet', {}, function (data, error) {
+      if (ticket !== v.liveTicket) return;
+      v.liveStatus = error ? 'error' : 'ready';
+      v.liveError = error || '';
+      if (!error) {
+        v.liveActive = str(data && data.active);
+        v.liveList = array(data && data.list);
+      }
+      if (view === v && v.section === 'live') show();
+    });
+  }
+
+  function readDanmakuSettings(v) {
+    var ticket = v.danmakuTicket = (v.danmakuTicket || 0) + 1;
+    v.danmakuStatus = 'loading';
+    v.danmakuError = '';
+    request('danmakuGet', {}, function (data, error) {
+      if (ticket !== v.danmakuTicket) return;
+      v.danmakuStatus = error ? 'error' : 'ready';
+      v.danmakuError = error || '';
+      if (!error && data) {
+        v.danmaku = {
+          load: !!data.load,
+          auto: !!data.auto,
+          apiUrl: str(data.apiUrl),
+          usingBuiltIn: !!data.usingBuiltIn
+        };
+        v.danmakuDraft = v.danmaku.apiUrl;
+      }
+      if (view === v && v.section === 'danmaku') show();
+    });
+  }
+
+  function saveDanmakuSettings(v, patch, focusTarget) {
+    v.danmakuSaving = true;
+    request('danmakuSet', patch, function (data, error) {
+      v.danmakuSaving = false;
+      if (error) {
+        v.danmakuError = error;
+        toast(error);
+      } else if (data) {
+        v.danmakuError = '';
+        v.danmaku = {
+          load: !!data.load,
+          auto: !!data.auto,
+          apiUrl: str(data.apiUrl),
+          usingBuiltIn: !!data.usingBuiltIn
+        };
+        v.danmakuDraft = v.danmaku.apiUrl;
+        toast('弹幕设置已保存');
+      }
+      if (view === v && v.section === 'danmaku') show(focusTarget);
+    });
+  }
 
   function readSettings(v) {
     v.status = 'ready';
@@ -1578,6 +1823,130 @@
       actions = row(group, 'actions');
       button(actions, 'settings-catalog', '选择或添加片单', 'pill primary', openDrawer).setAttribute('aria-haspopup', 'dialog');
       button(actions, 'settings-playback', '管理播放源', 'pill', function () { openDrawer('playback'); }).setAttribute('aria-haspopup', 'dialog');
+    } else if (section === 'live') {
+      group = append(pane, 'section', 'settings-group');
+      append(group, 'h2', 'settings-label', '内置与自定义直播源');
+      append(group, 'p', 'quiet settings-note', v.liveStatus === 'ready'
+        ? ('当前直播源 · ' + (v.liveActive || '未选择') + '（播放失败时自动切换备用线路与备用源）')
+        : (v.liveError || '正在读取直播源列表…'));
+      var liveActions = row(group, 'actions');
+      button(liveActions, 'settings-open-live', '立即打开直播', 'pill primary', function () {
+        openNative('openFeature', { feature: 'live' }, function (error) { if (error) toast(error); });
+      });
+      var listBox = append(group, 'div', 'live-source-list');
+      array(v.liveList).forEach(function (src, idx) {
+        var name = str(src.name);
+        var active = name === v.liveActive;
+        var rowEl = row(listBox, 'settings-inline-row');
+        var itemBtn = button(rowEl, 'live-src:' + idx, '', 'source-option', function () {
+          request('liveSourceSelect', { name: name }, function (data, error) {
+            if (error) { toast(error); return; }
+            v.liveActive = str(data && data.active);
+            v.liveList = array(data && data.list);
+            toast('已切换直播源：' + name);
+            if (view === v && v.section === 'live') show('live-src:' + idx);
+          });
+        });
+        append(itemBtn, 'span', 'single-line', name + (src.builtIn ? '（内置精选）' : src.custom ? '（自定义）' : ''));
+        append(itemBtn, 'small', '', active ? '当前使用' : '切换');
+        selectMark(itemBtn, active);
+        if (src.custom) {
+          button(rowEl, 'live-del:' + idx, '删除', 'chip', function () {
+            request('liveSourceRemove', { name: name }, function (data, error) {
+              if (error) { toast(error); return; }
+              v.liveActive = str(data && data.active);
+              v.liveList = array(data && data.list);
+              toast('已删除自定义直播源');
+              if (view === v && v.section === 'live') show('settings:live');
+            });
+          });
+        }
+      });
+      var addGroup = append(pane, 'section', 'settings-group');
+      append(addGroup, 'h2', 'settings-label', '添加自定义直播源（M3U / TXT）');
+      var liveForm = append(addGroup, 'form', 'settings-form');
+      var nameRow = row(liveForm, '');
+      var nameInput = append(nameRow, 'input', 'field');
+      nameInput.type = 'text';
+      nameInput.setAttribute('data-key', 'live-add-name');
+      nameInput.placeholder = '源名称（选填，例如：家庭组播）';
+      nameInput.value = v.liveAddName || '';
+      nameInput.oninput = function () { v.liveAddName = nameInput.value; };
+      var urlRow = row(liveForm, '');
+      var urlInput = append(urlRow, 'input', 'field');
+      urlInput.type = 'url';
+      urlInput.setAttribute('data-key', 'live-add-url');
+      urlInput.placeholder = 'https://example.com/live.m3u';
+      urlInput.value = v.liveAddUrl || '';
+      urlInput.oninput = function () { v.liveAddUrl = urlInput.value; };
+      var formActions = row(liveForm, 'actions');
+      var submitBtn = button(formActions, 'live-add-submit', '添加并启用', 'pill primary', null);
+      submitBtn.type = 'submit';
+      liveForm.onsubmit = function (event) {
+        event.preventDefault();
+        var u = str(v.liveAddUrl).trim();
+        if (!webUrl(u)) { toast('请输入完整的 HTTP 或 HTTPS 直播源地址'); focusKey('live-add-url'); return; }
+        request('liveSourceAdd', { name: str(v.liveAddName).trim(), url: u }, function (data, error) {
+          if (error) { toast(error); return; }
+          v.liveAddName = '';
+          v.liveAddUrl = '';
+          v.liveActive = str(data && data.active);
+          v.liveList = array(data && data.list);
+          toast('已添加并启用自定义直播源');
+          if (view === v && v.section === 'live') show('settings-open-live');
+        });
+      };
+    } else if (section === 'danmaku') {
+      var dm = v.danmaku || { load: true, auto: true, apiUrl: '', usingBuiltIn: true };
+      group = append(pane, 'section', 'settings-group');
+      append(group, 'h2', 'settings-label', '播放弹幕开关');
+      append(group, 'p', 'quiet settings-note', dm.usingBuiltIn
+        ? '当前引擎 · 内置多平台弹幕（腾讯视频 / 芒果TV / B站自动匹配，零配置可用）'
+        : ('当前引擎 · 自定义接口 ' + dm.apiUrl));
+      var dmToggleRow = row(group, 'settings-options');
+      selectMark(button(dmToggleRow, 'dm-load-on', '开启弹幕', 'chip', function () {
+        saveDanmakuSettings(v, { load: true }, 'dm-load-on');
+      }), dm.load);
+      selectMark(button(dmToggleRow, 'dm-load-off', '关闭弹幕', 'chip', function () {
+        saveDanmakuSettings(v, { load: false }, 'dm-load-off');
+      }), !dm.load);
+      append(group, 'h2', 'settings-label', '起播自动搜索弹幕');
+      var dmAutoRow = row(group, 'settings-options');
+      selectMark(button(dmAutoRow, 'dm-auto-on', '自动匹配', 'chip', function () {
+        saveDanmakuSettings(v, { auto: true }, 'dm-auto-on');
+      }), dm.auto);
+      selectMark(button(dmAutoRow, 'dm-auto-off', '手动选择', 'chip', function () {
+        saveDanmakuSettings(v, { auto: false }, 'dm-auto-off');
+      }), !dm.auto);
+      var apiGroup = append(pane, 'section', 'settings-group');
+      append(apiGroup, 'h2', 'settings-label', '自定义弹幕接口（可选）');
+      append(apiGroup, 'p', 'quiet settings-note', '留空即使用 TVPro 内置多平台弹幕引擎；也可填写自建 danmu_api 地址。');
+      var apiForm = append(apiGroup, 'form', 'settings-form');
+      var apiRow = row(apiForm, '');
+      var apiInput = append(apiRow, 'input', 'field');
+      apiInput.type = 'url';
+      apiInput.setAttribute('data-key', 'dm-api-input');
+      apiInput.placeholder = '留空使用内置多平台，或填写 https://...';
+      apiInput.value = v.danmakuDraft != null ? v.danmakuDraft : dm.apiUrl;
+      apiInput.oninput = function () { v.danmakuDraft = apiInput.value; };
+      var apiActions = row(apiForm, 'actions');
+      var saveApiBtn = button(apiActions, 'dm-api-save', '保存接口', 'pill primary', null);
+      saveApiBtn.type = 'submit';
+      apiForm.onsubmit = function (event) {
+        event.preventDefault();
+        var raw = str(v.danmakuDraft).trim();
+        if (raw && !webUrl(raw)) { toast('请输入完整的 HTTP/HTTPS 接口地址，或留空恢复内置'); focusKey('dm-api-input'); return; }
+        saveDanmakuSettings(v, { apiUrl: raw }, 'dm-api-save');
+      };
+      if (!dm.usingBuiltIn) {
+        button(apiActions, 'dm-api-reset', '恢复内置多平台', 'pill', function () {
+          v.danmakuDraft = '';
+          saveDanmakuSettings(v, { apiUrl: '' }, 'dm-api-save');
+        });
+      }
+      button(apiActions, 'dm-native-style', '外观与速度设置', 'pill', function () {
+        openNative('openFeature', { feature: 'danmakuSetting' }, function (error) { if (error) toast(error); });
+      });
     } else if (section === 'accounts') {
       group = append(pane, 'section', 'settings-group');
       append(group, 'p', 'quiet settings-note', '在王二小网盘配置中管理账号和授权。');
@@ -1629,13 +1998,23 @@
 
   function renderLibrary(v) {
     var body = append(panes.stage, 'section', 'page');
+    var fromSidebar = v === libraryTabs.keep || v === libraryTabs.history || v === libraryTabs.following;
     var head = row(body, 'section-head');
     append(head, 'h1', 'page-title', libraryTitles[v.section]);
-    button(head, 'library-back', '返回', 'pill', back);
-    var tabs = row(body, 'library-tabs');
+    if (!fromSidebar) button(head, 'library-back', '返回', 'pill', back);
+    var libTabs = row(body, 'library-tabs');
     Object.keys(libraryTitles).forEach(function (key) {
-      var node = button(tabs, 'library:' + key, libraryTitles[key], 'chip', function () {
+      var node = button(libTabs, 'library:' + key, libraryTitles[key], 'chip', function () {
         if (v.section === key) return;
+        if (fromSidebar && libraryTabs[key]) {
+          remember(v);
+          var nextTab = libraryTabs[key];
+          if (nextTab.dirty) { nextTab.dirty = false; nextTab.status = 'idle'; }
+          view = nextTab;
+          screen.scrollTop = 0;
+          show('library:' + key);
+          return;
+        }
         v.section = key; v.status = 'idle'; v.items = []; v.error = '';
         screen.scrollTop = 0;
         show('library:' + key);
@@ -1643,7 +2022,7 @@
       selectMark(node, v.section === key);
     });
     if (v.section !== 'following') {
-      button(tabs, 'library-manage', v.section === 'history' ? '管理历史' : '管理收藏', 'chip', function () {
+      button(libTabs, 'library-manage', v.section === 'history' ? '管理历史' : '管理收藏', 'chip', function () {
         if (libraryTabs[v.section]) libraryTabs[v.section].dirty = true;
         openNative('openFeature', { feature: v.section }, function (error) { if (error) toast(error); });
       });
@@ -2162,7 +2541,7 @@
   function drawFolder(m, page) {
     var panel = m.panel;
     panel.textContent = '';
-    var head = append(panel, 'div', 'drawer-head');
+    var head = row(panel, 'drawer-head');
     append(head, 'h2', 'single-line', page.title).id = 'folder-title';
     drawerUpdate(head);
     button(head, 'folder-up', m.pages.length > 1 ? '上一级' : '返回线路', 'chip', back);
@@ -2356,6 +2735,73 @@
     focusIndex = null;
   }
 
+  function visualLength(label) {
+    var s = str(label).trim();
+    var units = 0;
+    for (var i = 0; i < s.length; i++) {
+      units += s.charCodeAt(i) > 127 ? 1 : 0.56;
+    }
+    return units;
+  }
+
+  function episodeColumns(eps) {
+    if (!eps || !eps.length) return 6;
+    var lengths = eps.map(function (ep) { return visualLength(ep && ep.name); }).sort(function (a, b) { return a - b; });
+    var p80 = lengths[Math.min(lengths.length - 1, Math.floor(lengths.length * 0.8))];
+    if (p80 <= 6.2) return 6;
+    if (p80 <= 11.5) return 4;
+    if (p80 <= 21) return 3;
+    return 2;
+  }
+
+  function stopEpisodeMarquee(ui) {
+    if (!ui) return;
+    if (ui.marqueeTimer) { clearTimeout(ui.marqueeTimer); ui.marqueeTimer = 0; }
+    if (ui.marqueeNode) {
+      ui.marqueeNode.classList.remove('is-marquee');
+      ui.marqueeNode.style.removeProperty('--marquee-x');
+      ui.marqueeNode.style.removeProperty('--marquee-dur');
+      ui.marqueeNode = null;
+    }
+  }
+
+  function bindEpisodePreview(v, ui) {
+    if (ui.epChoicesBound) return;
+    ui.epChoicesBound = true;
+    ui.epChoices.addEventListener('focusin', function (event) {
+      var chip = event.target.closest('.ep-chip');
+      if (!chip) return;
+      stopEpisodeMarquee(ui);
+      var fullLabel = chip.epLabel || chip.textContent;
+      if (ui.epPreview) {
+        text(ui.epPreview, '当前聚焦 · ' + fullLabel);
+        ui.epPreview.hidden = false;
+      }
+      ui.marqueeTimer = setTimeout(function () {
+        if (document.activeElement !== chip) return;
+        var viewport = chip.querySelector('.ep-viewport');
+        var labelNode = chip.querySelector('.ep-text');
+        if (!viewport || !labelNode) return;
+        var overflow = labelNode.scrollWidth - viewport.clientWidth;
+        if (overflow > 6) {
+          var dist = overflow + 18;
+          chip.style.setProperty('--marquee-x', '-' + dist + 'px');
+          chip.style.setProperty('--marquee-dur', Math.max(3.4, dist / 36).toFixed(2) + 's');
+          chip.classList.add('is-marquee');
+          ui.marqueeNode = chip;
+        }
+      }, 350);
+    });
+    ui.epChoices.addEventListener('focusout', function (event) {
+      stopEpisodeMarquee(ui);
+      if (event.relatedTarget && ui.epChoices.contains(event.relatedTarget)) return;
+      var selected = findEpisode(v.line, v.episodeKey, v.episodeName);
+      if (ui.epPreview) {
+        text(ui.epPreview, selected ? ('当前已选 · ' + (selected.name || '正片')) : '按方向键查看完整剧集标题');
+      }
+    });
+  }
+
   function renderEpisodes(v) {
     var ui = v.ui;
     var line = v.line;
@@ -2363,16 +2809,25 @@
     var selected = findEpisode(line, v.episodeKey, v.episodeName);
     visibleWhen(ui.epSection, eps.length > 1 || (eps.length === 1 && !selected));
     if (ui.epSection.hidden) return;
+    bindEpisodePreview(v, ui);
     var size = 40;
     var pageIndex = v.range == null ? Math.floor(Math.max(0, eps.indexOf(selected)) / size) : v.range;
-    text(ui.epTitle, selected ? '已选 ' + (selected.name || '正片') : '请选择剧集');
+    text(ui.epTitle, '共 ' + eps.length + ' 项');
+    var focusedChip = document.activeElement && ui.epChoices.contains(document.activeElement)
+      ? document.activeElement.closest('.ep-chip') : null;
+    if (ui.epPreview && !focusedChip) {
+      text(ui.epPreview, selected ? ('当前已选 · ' + (selected.name || '正片')) : '按方向键查看完整剧集标题');
+      ui.epPreview.hidden = false;
+    }
     if (ui.episodeSource !== eps || ui.pageIndex !== pageIndex) {
       var pageEps = eps.slice(pageIndex * size, (pageIndex + 1) * size);
+      var cols = episodeColumns(pageEps);
       var sameSlice = ui.pageIndex === pageIndex && ui.epChoices.children.length === pageEps.length &&
+        Number(ui.epChoices.dataset.cols) === cols &&
         pageEps.every(function (ep, i) {
           var child = ui.epChoices.children[i];
           var label = ep.name || ('第 ' + (i + 1 + pageIndex * size) + ' 项');
-          return child && child.getAttribute('data-key') === 'episode:' + str(ep.key) && child.textContent === label;
+          return child && child.getAttribute('data-key') === 'episode:' + str(ep.key) && child.epLabel === label;
         });
       if (ui.episodeCount !== eps.length) {
         ui.epRanges.textContent = '';
@@ -2391,17 +2846,24 @@
       }
       ui.episodeSource = eps;
       ui.pageIndex = pageIndex;
+      ui.epChoices.className = 'episode-list ep-cols-' + cols;
+      ui.epChoices.dataset.cols = String(cols);
       if (sameSlice) {
         pageEps.forEach(function (ep, i) { ui.epChoices.children[i].ep = ep; });
       } else {
+        stopEpisodeMarquee(ui);
         ui.epChoices.textContent = '';
         pageEps.forEach(function (ep, i) {
-          var node = button(ui.epChoices, 'episode:' + str(ep.key), ep.name || ('第 ' + (i + 1 + pageIndex * size) + ' 项'), 'chip single-line', function () {
+          var label = ep.name || ('第 ' + (i + 1 + pageIndex * size) + ' 项');
+          var node = button(ui.epChoices, 'episode:' + str(ep.key), '', 'chip ep-chip', function () {
             v.userSelected = true;
             selectEpisode(v, v.line, node.ep);
             playSelection(v, true);
           });
+          var vp = append(node, 'span', 'ep-viewport');
+          append(vp, 'span', 'ep-text', label);
           node.ep = ep;
+          node.epLabel = label;
         });
         focusIndex = null;
       }
@@ -2642,6 +3104,7 @@
       var epHead = append(ui.epSection, 'div', 'section-head');
       append(epHead, 'h2', '', '选集');
       ui.epTitle = append(epHead, 'span', 'quiet');
+      ui.epPreview = append(ui.epSection, 'p', 'ep-preview');
       ui.epRanges = scrolling(row(ui.epSection, 'rail sub-rail'), 'episode-ranges', 'x');
       ui.epChoices = row(ui.epSection, 'episode-list');
     }
@@ -2677,7 +3140,18 @@
     nodes.forEach(function (node, i) {
       map.keys.set(node.getAttribute('data-key'), node);
       map.indices.set(node, i);
-      if (modal) return;
+      if (modal) {
+        var modalOwner = node.closest('[data-row]') || node;
+        if (modalOwner !== previous) {
+          columns = Infinity;
+          current = null;
+          previous = modalOwner;
+        }
+        if (!current) { current = []; map.rows.push(current); }
+        map.cells.set(node, [map.rows.length - 1, current.length]);
+        current.push(node);
+        return;
+      }
       if (node === updateBadge) {
         map.updateBadge = node;
         return;
@@ -2698,7 +3172,7 @@
       if (owner !== previous) {
         columns = owner.classList.contains('grid') ? (view.kind === 'category' ? 4 : 5) :
           owner.classList.contains('line-grid') || owner.classList.contains('feature-grid') ? 4 :
-          owner.classList.contains('episode-list') ? 6 : Infinity;
+          owner.classList.contains('episode-list') ? (Number(owner.dataset.cols) || 6) : Infinity;
         current = null;
         previous = owner;
       }
@@ -2807,7 +3281,7 @@
         home: ['feature-main', 'retry-home', 'choose-source', 'nav-home'],
         detail: ['detail-main', 'choose-source', 'detail-back'],
         search: ['query', 'nav-search'],
-        more: ['feature:live', 'nav-more'],
+        more: ['feature:files', 'nav-more'],
         settings: ['settings:' + (v.section || 'sources'), 'nav-more'],
         library: ['library:' + v.section, 'library-back'],
         cast: ['tool-back'], files: ['open-files', 'tool-back'],
@@ -2898,7 +3372,8 @@
     if (view.kind === 'search') cancelSuggestions(view);
     stack = kind === 'home' ? [] : [tabs.home];
     view = tabs[kind];
-    if (kind === 'home') { view.focus = null; view.scroll.screen = [0, 0]; }
+    if (kind === 'home') { heroState.preview = null; view.focus = null; view.scroll.screen = [0, 0]; }
+    else clearHeroTimer();
     show(kind === 'home' ? 'feature-main' : '');
     if (kind === 'home') homeTop();
   }
@@ -3069,7 +3544,7 @@
     overlay.textContent = '';
     var panel = scrolling(append(overlay, 'section', 'drawer'), 'drawer', 'y');
     panel.mode = m.mode;
-    var head = append(panel, 'div', 'drawer-head');
+    var head = row(panel, 'drawer-head');
     append(head, 'h2', '', m.mode === 'add' ? '添加片源' : '片单与播放源').id = 'drawer-title';
     drawerUpdate(head);
     var close = button(head, 'drawer-close', '×', 'icon', closeDrawer);
@@ -3219,10 +3694,18 @@
 
   function nextFocus(origin, dir) {
     var map = focusMap();
-    var offset = dir === 'up' || dir === 'left' ? -1 : 1;
     if (modal) {
-      var pos = map.indices.get(origin);
-      return map.nodes[Math.max(0, Math.min((pos == null ? -1 : pos) + offset, map.nodes.length - 1))];
+      var mCell = map.cells.get(origin);
+      if (!mCell) return map.nodes[0] || null;
+      if (dir === 'left') return mCell[1] > 0 ? map.rows[mCell[0]][mCell[1] - 1] : null;
+      if (dir === 'right') return mCell[1] + 1 < map.rows[mCell[0]].length ? map.rows[mCell[0]][mCell[1] + 1] : null;
+      if (dir === 'up') {
+        if (mCell[0] <= 0) return null;
+        var mPrev = map.rows[mCell[0] - 1];
+        return mPrev[Math.min(mCell[1], mPrev.length - 1)];
+      }
+      var mNext = map.rows[mCell[0] + 1];
+      return mNext ? mNext[Math.min(mCell[1], mNext.length - 1)] : null;
     }
     var activeNav = map.activeNav || map.navs[0] || null;
     var activeGroup = map.activeGroup || map.groups[0] || null;
@@ -3263,7 +3746,7 @@
       return null;
     }
     var cell = map.cells.get(origin);
-    if (!cell) return map.nodes[0];
+    if (!cell) return (map.rows[0] && map.rows[0][0]) || activeGroup || map.nodes[0];
     if (dir === 'left') {
       if (cell[1] > 0) return map.rows[cell[0]][cell[1] - 1];
       if (activeGroup) return activeGroup;
@@ -3350,7 +3833,27 @@
     if (!modal) {
       saveContentFocus(view, event.target);
       if (isHomeAnchor(event.target)) homeTop();
+      if (view === tabs.home) {
+        var shelfCard = event.target.closest && event.target.closest('.shelves .card');
+        if (shelfCard && shelfCard.itemData) {
+          clearHeroTimer();
+          if (heroState.previewTimer) clearTimeout(heroState.previewTimer);
+          var targetItem = shelfCard.itemData;
+          heroState.previewTimer = setTimeout(function () {
+            if (view !== tabs.home || modal) return;
+            if (heroState.preview && itemKey(heroState.preview) === itemKey(targetItem)) return;
+            heroState.preview = targetItem;
+            renderHome();
+          }, 140);
+        } else if (event.target.closest && event.target.closest('.home-hero')) {
+          if (heroState.previewTimer) { clearTimeout(heroState.previewTimer); heroState.previewTimer = 0; }
+          syncHeroTimer();
+        }
+      }
     }
+  });
+  document.addEventListener('visibilitychange', function () {
+    syncHeroTimer();
   });
   document.addEventListener('click', function (event) {
     var button = event.target.closest('button');

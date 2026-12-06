@@ -38,6 +38,7 @@ import androidx.fragment.app.DialogFragment;
 import androidx.webkit.WebViewAssetLoader;
 
 import com.fongmi.android.tv.api.config.LiveConfig;
+import com.fongmi.android.tv.api.config.TvProLiveSources;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
@@ -45,6 +46,7 @@ import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
+import com.fongmi.android.tv.bean.Live;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
@@ -56,11 +58,13 @@ import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.impl.SiteListener;
 import com.fongmi.android.tv.service.DLNARendererService;
 import com.fongmi.android.tv.service.PlaybackService;
+import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.ui.activity.FileActivity;
 import com.fongmi.android.tv.ui.activity.KeepActivity;
 import com.fongmi.android.tv.ui.activity.LiveActivity;
 import com.fongmi.android.tv.ui.activity.PushActivity;
 import com.fongmi.android.tv.ui.activity.SettingActivity;
+import com.fongmi.android.tv.ui.activity.SettingDanmakuActivity;
 import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.ui.activity.VodActivity;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
@@ -74,6 +78,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -110,7 +115,10 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     private static final Set<String> MEDIA_SCHEMES = Set.of("content", "file", "smb", "rtmp", "rtsp", "http", "https",
             "ed2k", "magnet", "thunder", "jianpian");
     private final ExecutorService workers = Executors.newFixedThreadPool(6);
-    private static final Set<String> INDEPENDENT = Set.of("heroResume", "suggest", "themeGet", "themeSet", "cacheInfo", "cacheClear");
+    private static final Set<String> INDEPENDENT = Set.of(
+            "heroResume", "suggest", "themeGet", "themeSet", "cacheInfo", "cacheClear",
+            "danmakuGet", "danmakuSet", "liveSourcesGet", "liveSourceSelect", "liveSourceAdd", "liveSourceRemove"
+    );
     private final ExecutorService localReads = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(16), new ThreadPoolExecutor.CallerRunsPolicy());
     private final ExecutorService remoteSuggestions = new ThreadPoolExecutor(0, 2, 15, TimeUnit.SECONDS, new SynchronousQueue<>());
@@ -547,6 +555,45 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
             }
             case "cacheInfo" -> new JSONObject().put("bytes", catalog.cache.bytes());
             case "cacheClear" -> new JSONObject().put("bytes", catalog.cache.clear());
+            case "danmakuGet" -> danmakuState();
+            case "danmakuSet" -> {
+                if (args.has("load")) {
+                    boolean load = args.optBoolean("load");
+                    DanmakuSetting.putLoad(load);
+                    DanmakuSetting.putShow(load);
+                }
+                if (args.has("auto")) {
+                    DanmakuSetting.putAuto(args.optBoolean("auto"));
+                }
+                if (args.has("apiUrl")) {
+                    DanmakuSetting.putApiUrl(args.optString("apiUrl").trim());
+                }
+                yield danmakuState();
+            }
+            case "liveSourcesGet" -> liveSourcesState();
+            case "liveSourceSelect" -> {
+                String name = args.optString("name").trim();
+                ensureLiveSourcesLoaded();
+                Live target = LiveConfig.get().getLive(name);
+                if (target.isEmpty()) throw new IllegalArgumentException("未找到该直播源");
+                target.getGroups().clear();
+                LiveConfig.get().setHome(target);
+                yield liveSourcesState();
+            }
+            case "liveSourceAdd" -> {
+                String name = args.optString("name").trim();
+                String url = args.optString("url").trim();
+                if (!url.matches("(?i)^https?://\\S+$")) throw new IllegalArgumentException("请输入完整的 HTTP 或 HTTPS 直播源地址");
+                TvProLiveSources.addCustomSource(name, url);
+                LiveConfig.get().reloadBuiltInSources();
+                yield liveSourcesState();
+            }
+            case "liveSourceRemove" -> {
+                String name = args.optString("name").trim();
+                TvProLiveSources.removeCustomSource(name);
+                LiveConfig.get().reloadBuiltInSources();
+                yield liveSourcesState();
+            }
             case "category" -> catalog.category(args.getString("group"), args.optString("sub"), Math.max(1, args.optInt("page", 1)), args.optBoolean("refresh"));
             case "search" -> catalog.search(args.getString("query"), Math.max(1, args.optInt("page", 1)));
             case "detailStart" -> catalog.discovery.start(Long.parseLong(requestId), args);
@@ -614,8 +661,40 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
             case "push" -> launchNative(null, () -> PushActivity.start(this));
             case "cast" -> launchNative(null, this::showCast);
             case "settings" -> launchNative(null, () -> SettingActivity.start(this));
+            case "danmakuSetting" -> launchNative(null, () -> SettingDanmakuActivity.start(this));
             default -> throw new IllegalArgumentException("功能不存在");
         };
+    }
+
+    private JSONObject danmakuState() throws JSONException {
+        return new JSONObject()
+                .put("load", DanmakuSetting.isLoad())
+                .put("auto", DanmakuSetting.isAuto())
+                .put("apiUrl", DanmakuSetting.getApiUrl())
+                .put("usingBuiltIn", DanmakuSetting.isUsingBuiltInApi());
+    }
+
+    private void ensureLiveSourcesLoaded() {
+        if (LiveConfig.get().getLives().isEmpty()) {
+            LiveConfig.get().reloadBuiltInSources();
+        }
+    }
+
+    private JSONObject liveSourcesState() throws JSONException {
+        ensureLiveSourcesLoaded();
+        JSONArray list = new JSONArray();
+        Live active = LiveConfig.get().getHome();
+        for (Live live : LiveConfig.get().getLives()) {
+            if (live == null || live.isEmpty()) continue;
+            list.put(new JSONObject()
+                    .put("name", live.getName())
+                    .put("url", live.getUrl())
+                    .put("builtIn", TvProLiveSources.isBuiltIn(live.getName()))
+                    .put("custom", TvProLiveSources.isCustom(live.getName())));
+        }
+        return new JSONObject()
+                .put("active", active == null ? "" : active.getName())
+                .put("list", list);
     }
 
     private JSONObject launchNative(Integer cid, Runnable open) throws Exception {

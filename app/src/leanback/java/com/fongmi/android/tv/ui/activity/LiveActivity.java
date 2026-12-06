@@ -76,7 +76,9 @@ import org.greenrobot.eventbus.ThreadMode;
 
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnClickListener, ChannelAdapter.OnClickListener, EpgDataAdapter.OnClickListener, CustomKeyDownLive.Listener, CustomLiveListView.Callback, TrackDialog.Listener, PassListener, ConfigListener, LiveListener {
 
@@ -89,6 +91,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     private Observer<Epg> mObserveEpg;
     private LiveViewModel mViewModel;
     private PlayerOsdController mOsd;
+    private final Set<String> mTriedSources = new LinkedHashSet<>();
     private List<Group> mHides;
     private String mPlaybackKey;
     private String mPendingReloadUrl;
@@ -270,7 +273,8 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     }
 
     private void checkLive() {
-        if (isEmpty()) {
+        mTriedSources.clear();
+        if (isEmpty() || !LiveConfig.hasLoadedLives()) {
             LiveConfig.get().init().load(getCallback());
         } else {
             getLive();
@@ -287,15 +291,21 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
             @Override
             public void error(String msg) {
                 runOnUiThread(() -> {
-                    if (!isFinishing() && !isDestroyed())
+                    if (isFinishing() || isDestroyed()) return;
+                    if (LiveConfig.hasLoadedLives()) {
+                        getLive();
+                    } else {
                         showError(TextUtils.isEmpty(msg) ? getString(R.string.tvpro_live_unavailable) : msg);
+                    }
                 });
             }
         };
     }
 
     private void getLive() {
-        mViewModel.parse(getHome());
+        Live home = getHome();
+        if (!home.isEmpty()) mTriedSources.add(home.getName());
+        mViewModel.parse(home);
         showProgress();
     }
 
@@ -303,8 +313,26 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
         List<Group> items = new ArrayList<>();
         for (Group group : live.getGroups()) (group.isHidden() ? mHides : items).add(group);
         mGroupAdapter.addAll(items);
-        if (live.getGroups().stream().allMatch(Group::isEmpty)) showError(getString(R.string.tvpro_live_unavailable));
-        else setPosition(LiveConfig.get().findKeepPosition(items));
+        if (live.getGroups().stream().allMatch(Group::isEmpty)) {
+            if (!tryNextLiveSource()) showError(getString(R.string.tvpro_live_unavailable));
+        } else {
+            setPosition(LiveConfig.get().findKeepPosition(items));
+        }
+    }
+
+    private boolean tryNextLiveSource() {
+        for (Live candidate : LiveConfig.get().getLives()) {
+            if (candidate == null || candidate.isEmpty()) continue;
+            if (mTriedSources.contains(candidate.getName())) continue;
+            mTriedSources.add(candidate.getName());
+            candidate.getGroups().clear();
+            LiveConfig.get().setHome(candidate);
+            Notify.show("当前直播源不可用，已切换至 " + candidate.getName());
+            resetAdapter();
+            getLive();
+            return true;
+        }
+        return false;
     }
 
     private void setWidth(Live live) {
@@ -915,6 +943,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
 
     @Override
     public void setLive(Live item) {
+        mTriedSources.clear();
         if (item.isSelected()) item.getGroups().clear();
         LiveConfig.get().setHome(item);
         player().reset();
@@ -982,7 +1011,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     }
 
     private void startFlow() {
-        if (!LiveSetting.isChange()) return;
+        if (!LiveSetting.isChange() || mChannel == null) return;
         if (!mChannel.isLast()) nextLine(true);
     }
 

@@ -12,7 +12,10 @@ import com.fongmi.android.tv.utils.UrlUtil;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Json;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -22,6 +25,11 @@ public class LiveParser {
 
     private static final Pattern M3U = Pattern.compile("^(?!.*#genre#).*#EXTM3U.*", Pattern.MULTILINE);
     private static final Pattern HTTP_USER_AGENT = Pattern.compile(".*http-user-agent=\"(.?|.+?)\".*");
+    private static final Pattern HTTP_HEADER = Pattern.compile(".*http-header=\"(.?|.+?)\".*");
+    private static final Pattern HTTP_REFERRER = Pattern.compile(".*http-referrer=\"(.?|.+?)\".*");
+    private static final Pattern HTTP_REFERER = Pattern.compile(".*http-referer=\"(.?|.+?)\".*");
+    private static final Pattern HTTP_ORIGIN = Pattern.compile(".*http-origin=\"(.?|.+?)\".*");
+    private static final Pattern IPV6_LITERAL = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*://\\[[^\\]]+\\].*");
     private static final Pattern CATCHUP_REPLACE = Pattern.compile(".*catchup-replace=\"(.?|.+?)\".*");
     private static final Pattern CATCHUP_SOURCE = Pattern.compile(".*catchup-source=\"(.?|.+?)\".*");
     private static final Pattern CATCHUP = Pattern.compile(".*catchup=\"(.?|.+?)\".*");
@@ -53,7 +61,32 @@ public class LiveParser {
 
     private static boolean isPlayableUrl(String url) {
         String text = url == null ? "" : url.trim();
-        return text.contains("://");
+        if (!text.contains("://")) return false;
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("rtp://") || lower.startsWith("udp://") || lower.startsWith("igmp://")) return false;
+        if (lower.contains("kwimgs.com")) return false;
+        if (lower.endsWith(".mp4") || lower.contains(".mp4?")) return false;
+        return true;
+    }
+
+    private static boolean isIpv6Literal(String url) {
+        return url != null && IPV6_LITERAL.matcher(url.trim()).matches();
+    }
+
+    private static void sortAndDedupeUrls(Channel channel) {
+        List<String> raw = channel.getUrls();
+        if (raw == null || raw.size() <= 1) return;
+        LinkedHashSet<String> ipv4 = new LinkedHashSet<>();
+        LinkedHashSet<String> ipv6 = new LinkedHashSet<>();
+        for (String item : raw) {
+            if (item == null || item.trim().isEmpty()) continue;
+            if (isIpv6Literal(item)) ipv6.add(item);
+            else ipv4.add(item);
+        }
+        List<String> ordered = new ArrayList<>(ipv4.size() + ipv6.size());
+        ordered.addAll(ipv4);
+        ordered.addAll(ipv6);
+        channel.setUrls(ordered);
     }
 
     public static void start(Live live) throws Exception {
@@ -83,11 +116,14 @@ public class LiveParser {
     private static void apply(Live live) {
         int number = 0;
         for (Group group : live.getGroups()) {
+            group.getChannel().removeIf(channel -> channel.getUrls().isEmpty());
             for (Channel channel : group.trans().getChannel()) {
+                sortAndDedupeUrls(channel);
                 if (channel.getNumber().isEmpty()) channel.setNumber(++number);
                 channel.trans().live(live);
             }
         }
+        live.getGroups().removeIf(Group::isEmpty);
     }
 
     private static void m3u(Live live, String text) {
@@ -114,11 +150,23 @@ public class LiveParser {
                 }
                 Group group = live.find(Group.create(extract(line, GROUP), live.isPass()));
                 channel = group.find(Channel.create(name));
-                channel.setUa(extract(line, HTTP_USER_AGENT));
-                channel.setTvgName(extract(line, TVG_NAME));
-                channel.setNumber(extract(line, TVG_CHNO));
-                channel.setLogo(extract(line, TVG_LOGO));
-                channel.setTvgId(extract(line, TVG_ID));
+                String inlineUa = extract(line, HTTP_USER_AGENT);
+                if (!inlineUa.isEmpty()) channel.setUa(inlineUa);
+                String tvgName = extract(line, TVG_NAME);
+                if (!tvgName.isEmpty() || channel.getTvgName().isEmpty()) channel.setTvgName(tvgName);
+                String chno = extract(line, TVG_CHNO);
+                if (!chno.isEmpty() || channel.getNumber().isEmpty()) channel.setNumber(chno);
+                String logo = extract(line, TVG_LOGO);
+                if (!logo.isEmpty() || channel.getLogo().isEmpty()) channel.setLogo(logo);
+                String tvgId = extract(line, TVG_ID);
+                if (!tvgId.isEmpty() || channel.getTvgId().isEmpty()) channel.setTvgId(tvgId);
+                String inlineHeader = extract(line, HTTP_HEADER);
+                if (!inlineHeader.isEmpty()) setting.headers(inlineHeader);
+                String inlineReferrer = extract(line, HTTP_REFERRER);
+                if (inlineReferrer.isEmpty()) inlineReferrer = extract(line, HTTP_REFERER);
+                if (!inlineReferrer.isEmpty()) setting.setInlineReferer(inlineReferrer);
+                String inlineOrigin = extract(line, HTTP_ORIGIN);
+                if (!inlineOrigin.isEmpty()) setting.setInlineOrigin(inlineOrigin);
                 Catchup unknown = Catchup.create();
                 unknown.setType(extract(line, CATCHUP));
                 unknown.setSource(extract(line, CATCHUP_SOURCE));
@@ -388,6 +436,14 @@ public class LiveParser {
             } catch (Exception e) {
                 key = ClearKey.get(key.replace("\"", "").replace("{", "").replace("}", "")).toString();
             }
+        }
+
+        private void setInlineReferer(String value) {
+            if (value != null && !value.trim().isEmpty()) referer = value.trim();
+        }
+
+        private void setInlineOrigin(String value) {
+            if (value != null && !value.trim().isEmpty()) origin = value.trim();
         }
 
         private void clear() {

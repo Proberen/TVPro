@@ -1016,7 +1016,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         // Keep each control's native availability and listeners for the settings sheet.
         List<View> secondary = List.of(action.reset, action.fullscreen, action.player, action.decode, action.playParams,
                 action.panDiagnostic, action.codecCapability, action.scale, action.lut, action.karaoke, action.immersiveAudio,
-                action.video, action.opening, action.ending, action.danmaku, action.title, action.cast, action.timer, action.repeat);
+                action.video, action.opening, action.ending, action.title, action.cast, action.timer, action.repeat);
         action.container.removeView(action.qualityOptions);
         action.container.addView(action.qualityOptions, action.container.indexOfChild(action.video));
         for (int i = action.container.getChildCount() - 1; i >= 0; i--) {
@@ -1042,6 +1042,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             action.text.setDownListener(compact ? null : this::onSubtitleClick);
         }
         action.qualityOptions.setVisibility(compact && hasQualityOptions() && PlayerButtonSetting.isVisible(PlayerButtonSetting.VIDEO) ? View.VISIBLE : View.GONE);
+        action.danmaku.setSelected(DanmakuSetting.isLoad() && DanmakuSetting.isShow());
         int position = mEpisodeAdapter.getSelectedPosition();
         boolean previous = position > 0;
         boolean next = position >= 0 && position + 1 < mEpisodeAdapter.getItemCount();
@@ -1490,7 +1491,9 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         }
         startPlayer(getHistoryKey(), result, isUseParse(), getSite().getTimeout(), metadata, mInitialPlaybackPosition);
         SpiderDebug.log("video-flow", "startPlayer return cost=%dms sincePlayerStart=%dms", System.currentTimeMillis() - start, System.currentTimeMillis() - playerStartTime);
-        if (DanmakuApi.canAutoSearch(siteDanmakus)) DanmakuApi.search(mHistory.getVodName(), getEpisode().getName(), player()::setDanmaku);
+        if (DanmakuApi.canAutoSearch(siteDanmakus)) DanmakuApi.searchAll(mHistory.getVodName(), getEpisode().getName(), items -> {
+            if (!isFinishing() && !isDestroyed() && service() != null && !items.isEmpty()) player().setDanmakuCandidates(items);
+        });
     }
 
     private void recordDetailHealth(Result result, long cost) {

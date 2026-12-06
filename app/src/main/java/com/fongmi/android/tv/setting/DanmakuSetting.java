@@ -6,6 +6,9 @@ import android.text.TextUtils;
 import androidx.media3.ui.danmaku.DanmakuConfig;
 
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.player.danmaku.DanmakuUrlPolicy;
+import com.fongmi.android.tv.server.Server;
+import com.fongmi.android.tv.server.process.BuiltInDanmaku;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.utils.Prefers;
 
@@ -20,7 +23,7 @@ public class DanmakuSetting {
     }
 
     public static boolean isAuto() {
-        return Prefers.getBoolean("danmaku_auto");
+        return Prefers.getBoolean("danmaku_auto", true);
     }
 
     public static void putAuto(boolean auto) {
@@ -44,7 +47,7 @@ public class DanmakuSetting {
     }
 
     public static boolean isShow() {
-        return Prefers.getBoolean("danmaku_show");
+        return Prefers.getBoolean("danmaku_show", isLoad());
     }
 
     public static void putShow(boolean danmakuShow) {
@@ -298,11 +301,26 @@ public class DanmakuSetting {
         Prefers.put("danmaku_show_special", value);
     }
 
+    public static boolean isUsingBuiltInApi() {
+        String userUrl = getApiUrl();
+        if (!TextUtils.isEmpty(userUrl)) return false;
+        String configUrl = VodConfig.get().getConfig().getDanmaku();
+        return TextUtils.isEmpty(configUrl) || DanmakuUrlPolicy.isLoopback(configUrl.trim());
+    }
+
+    public static String getBuiltInApiUrl() {
+        if (!Server.get().isRunning()) Server.get().start();
+        return Server.get().getAddress(BuiltInDanmaku.SEARCH_TEMPLATE);
+    }
+
     public static String getEffectiveApiUrl() {
         String userUrl = getApiUrl();
         if (!TextUtils.isEmpty(userUrl)) return userUrl.trim();
         String configUrl = VodConfig.get().getConfig().getDanmaku();
-        return configUrl == null ? "" : configUrl.trim();
+        if (!TextUtils.isEmpty(configUrl) && !DanmakuUrlPolicy.isLoopback(configUrl.trim())) {
+            return configUrl.trim();
+        }
+        return getBuiltInApiUrl();
     }
 
     public static String getValidApiUrl() {

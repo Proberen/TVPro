@@ -563,6 +563,8 @@ public final class GuanyingLibrary {
                 record.setEpisodeUrl(recent.getString(8));
                 record.setVodPic(recent.getString(9));
                 if (!mediaHistory(record)) continue;
+                boolean meaningful = record.getPosition() >= 15_000L || LibraryEpisodes.percent(record) >= 2;
+                if (!meaningful) continue;
                 if (links == null) {
                     sources = catalog.knownSources();
                     links = physicalBindings();
