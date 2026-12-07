@@ -12,7 +12,6 @@ import com.fongmi.android.tv.player.PlaybackResourceClassifier;
 import com.fongmi.android.tv.player.PlaybackSystemConditionMonitor;
 import com.fongmi.android.tv.player.PreloadPausePolicy;
 import com.fongmi.android.tv.player.cache.PlaybackDiskBufferStore;
-import com.fongmi.android.tv.player.mpv.MpvPreloadPolicy;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.PlaybackPerformanceCatalog;
 import com.fongmi.android.tv.setting.PlaybackPerformanceSetting;
@@ -1040,11 +1039,10 @@ public final class MpvHlsProxy extends NanoHTTPD {
     }
 
     private synchronized ExecutorService getPreloadExecutor() {
-        int threads = MpvPreloadPolicy.resolveExecutorThreads(
-                PlaybackPerformanceSetting.isAuto(
-                        kernel,
-                        PlaybackPerformanceCatalog.PRELOAD_THREADS),
-                PreloadSetting.getPreloadThreads(kernel));
+        boolean automatic = PlaybackPerformanceSetting.isAuto(
+                kernel,
+                PlaybackPerformanceCatalog.PRELOAD_THREADS);
+        int threads = automatic ? 1 : Math.clamp(PreloadSetting.getPreloadThreads(kernel), 1, 4);
         if (preloadExecutor != null && preloadThreads == threads) return preloadExecutor;
         releasePreloadExecutor();
         preloading.clear();

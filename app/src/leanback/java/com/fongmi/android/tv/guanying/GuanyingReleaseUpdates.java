@@ -60,7 +60,7 @@ public final class GuanyingReleaseUpdates {
     private static final long MAX_APK = 512L * 1024 * 1024;
     private static final int MAX_METADATA = 1024 * 1024;
     private static final int MAX_REDIRECTS = 3;
-    private static final int MAX_VERSION_LENGTH = 255 - "TVPro--android-tv.apk".length();
+    private static final int MAX_VERSION_LENGTH = 255 - "TVPro--android-tv-armeabi-v7a.apk".length();
     private static final Set<String> DOWNLOAD_HOSTS = Set.of("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com");
     private static final Pattern VERSION = Pattern.compile("(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?");
     private static final Pattern DIGEST = Pattern.compile("sha256:([0-9a-fA-F]{64})");
@@ -222,19 +222,25 @@ public final class GuanyingReleaseUpdates {
     }
 
     static Release parseRelease(JSONObject data) throws IOException {
+        return parseRelease(data, Build.SUPPORTED_ABIS);
+    }
+
+    static Release parseRelease(JSONObject data, String[] supportedAbis) throws IOException {
         if (!Boolean.FALSE.equals(data.opt("draft")) || !Boolean.FALSE.equals(data.opt("prerelease"))
                 || text(data, "published_at").isEmpty()) throw new UpdateFailure("此版本尚未正式发布");
         String tag = text(data, "tag_name");
         String version = tag.startsWith("v") ? tag.substring(1) : tag;
         if (version.length() > MAX_VERSION_LENGTH || !VERSION.matcher(version).matches()) throw new UpdateFailure("正式版标签的版本号无效");
-        String filename = "TVPro-" + version + "-android-tv.apk";
         JSONArray assets = data.optJSONArray("assets");
+        String filename = null;
         JSONObject match = null;
-        for (int i = 0; assets != null && i < assets.length(); i++) {
-            JSONObject asset = assets.optJSONObject(i);
-            if (asset == null || !filename.equals(asset.opt("name"))) continue;
-            if (match != null) throw new UpdateFailure("同一版本存在多个同名 TVPro 安装包");
-            match = asset;
+        for (String candidate : candidateFilenames(version, supportedAbis)) {
+            JSONObject found = findSingleAsset(assets, candidate);
+            if (found != null) {
+                filename = candidate;
+                match = found;
+                break;
+            }
         }
         if (match == null || !"uploaded".equals(match.opt("state"))) throw new UpdateFailure("正式版缺少已上传的 TVPro 电视安装包");
         String url = text(match, "browser_download_url");
@@ -247,6 +253,38 @@ public final class GuanyingReleaseUpdates {
         Matcher digest = DIGEST.matcher(text(match, "digest"));
         if (!digest.matches()) throw new UpdateFailure("安装包缺少有效的 GitHub SHA-256 摘要，无法下载");
         return new Release(version, shortNotes(text(data, "body")), url, digest.group(1).toLowerCase(Locale.ROOT), bytes);
+    }
+
+    private static java.util.List<String> candidateFilenames(String version, String[] supportedAbis) {
+        java.util.ArrayList<String> candidates = new java.util.ArrayList<>(3);
+        String preferredAbi = preferredAbi(supportedAbis);
+        if (preferredAbi != null) candidates.add("TVPro-" + version + "-android-tv-" + preferredAbi + ".apk");
+        candidates.add("TVPro-" + version + "-android-tv.apk");
+        return candidates;
+    }
+
+    private static String preferredAbi(String[] supportedAbis) {
+        if (supportedAbis == null) return null;
+        boolean hasArm64 = false;
+        boolean hasArm32 = false;
+        for (String abi : supportedAbis) {
+            if ("arm64-v8a".equals(abi)) hasArm64 = true;
+            else if ("armeabi-v7a".equals(abi)) hasArm32 = true;
+        }
+        if (hasArm64) return "arm64-v8a";
+        if (hasArm32) return "armeabi-v7a";
+        return null;
+    }
+
+    private static JSONObject findSingleAsset(JSONArray assets, String filename) throws IOException {
+        JSONObject match = null;
+        for (int i = 0; assets != null && i < assets.length(); i++) {
+            JSONObject asset = assets.optJSONObject(i);
+            if (asset == null || !filename.equals(asset.opt("name"))) continue;
+            if (match != null) throw new UpdateFailure("同一版本存在多个同名 TVPro 安装包");
+            match = asset;
+        }
+        return match;
     }
 
     private static String text(JSONObject data, String key) {

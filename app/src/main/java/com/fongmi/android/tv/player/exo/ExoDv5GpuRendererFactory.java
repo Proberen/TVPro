@@ -26,8 +26,7 @@ final class ExoDv5GpuRendererFactory {
             long allowedJoiningTimeMs,
             boolean enableDecoderFallback,
             @Nullable Handler eventHandler,
-            @Nullable VideoRendererEventListener eventListener,
-            ExoFrameSchedulingExperimentPolicy.Decision frameSchedulingDecision) {
+            @Nullable VideoRendererEventListener eventListener) {
         ExoDv5Native.Probe probe = ExoDv5Native.probe();
         if (!shouldCreate(probe)) return null;
         return new ExoDv5GpuRenderer(
@@ -38,7 +37,6 @@ final class ExoDv5GpuRendererFactory {
                 enableDecoderFallback,
                 eventHandler,
                 eventListener,
-                frameSchedulingDecision,
                 new ExoDv5VideoSink());
     }
 }

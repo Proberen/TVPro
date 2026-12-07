@@ -36,17 +36,16 @@ final class ExoDv5GpuRenderer extends MediaCodecVideoRenderer {
             boolean enableDecoderFallback,
             @Nullable Handler eventHandler,
             @Nullable VideoRendererEventListener eventListener,
-            ExoFrameSchedulingExperimentPolicy.Decision frameSchedulingDecision,
             ExoDv5VideoSink sink) {
-        super(ExoFrameSchedulingRendererSettings.from(frameSchedulingDecision)
-                .apply(new Builder(context)
-                        .setCodecAdapterFactory(codecAdapterFactory)
-                        .setMediaCodecSelector(mediaCodecSelector)
-                        .setAllowedJoiningTimeMs(allowedJoiningTimeMs)
-                        .setEnableDecoderFallback(enableDecoderFallback)
-                        .setEventHandler(eventHandler)
-                        .setEventListener(eventListener)
-                        .setVideoSink(sink)));
+        super(new Builder(context)
+                .setCodecAdapterFactory(codecAdapterFactory)
+                .setMediaCodecSelector(mediaCodecSelector)
+                .setAllowedJoiningTimeMs(allowedJoiningTimeMs)
+                .setEnableDecoderFallback(enableDecoderFallback)
+                .setEventHandler(eventHandler)
+                .setEventListener(eventListener)
+                .setEnableDurationToProgressUs(com.fongmi.android.tv.setting.PlaybackPerformanceSetting.isVideoDurationProgressEnabled())
+                .setVideoSink(sink));
         this.context = context;
         this.sink = sink;
         sink.setDiagnosticContext(context);

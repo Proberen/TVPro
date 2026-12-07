@@ -29,8 +29,7 @@ def releaseTag = (System.getenv('WEBHTV_RELEASE_TAG') ?: '').replace('\\', '\\\\
 def apkSuffix = (System.getenv('WEBHTV_APK_SUFFIX') ?: '').replaceAll('[^A-Za-z0-9._-]', '')
 def gitRevision = 'unavailable'
 def gitState = 'unavailable'
-def mpvSourceLock = new groovy.json.JsonSlurper().parse(rootProject.file('third_party/mpv-native-lock.json'))
-def mpvSourceRevisions = ['mpv', 'ffmpeg', 'libplacebo'].collect { name -> "${name}=${mpvSourceLock.sources[name].commit}" }.join(' ') + " framework=${mpvSourceLock.builder.commit}"
+def mpvSourceRevisions = ''
 try {
     def revision = providers.exec { workingDir rootDir; commandLine 'git', 'rev-parse', 'HEAD' }.standardOutput.asText.get().trim()
     if (revision ==~ /[0-9a-f]{40}/) {
@@ -49,8 +48,9 @@ android {
         applicationId "cn.guanying.tv"
         minSdk libs.versions.minSdk.get().toInteger()
         targetSdk libs.versions.targetSdk.get().toInteger()
-        versionCode 22
-        versionName "0.4.9"
+        versionCode 23
+        versionName "0.5.0"
+        resourceConfigurations += ["zh", "zh-rCN", "zh-rTW", "en"]
         buildConfigField "String", "BUILD_TIME", "\"${buildTime}\""
         buildConfigField "String", "BUILD_TAG", "\"${releaseTag}\""
         buildConfigField "String", "GIT_REVISION", "\"${gitRevision}\""
@@ -60,7 +60,7 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         javaCompileOptions {
             annotationProcessorOptions {
-                arguments = ["room.schemaLocation": "$projectDir/schemas".toString(), "eventBusIndex": "com.fongmi.android.tv.event.EventIndex"]
+                arguments = ["eventBusIndex": "com.fongmi.android.tv.event.EventIndex"]
             }
         }
         externalNativeBuild {
@@ -75,9 +75,6 @@ android {
 
     productFlavors {
         leanback {
-            dimension "mode"
-        }
-        mobile {
             dimension "mode"
         }
         arm64_v8a {
@@ -105,6 +102,12 @@ android {
 
     // ASS rendering is part of normal builds; package the matching prebuilt ABI.
     sourceSets.main.jniLibs.srcDir(rootProject.file('third_party/exo-ass-native/prebuilt'))
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 
     signingConfigs {
         debug {
@@ -175,7 +178,7 @@ android {
 androidComponents {
     beforeVariants(selector().all()) { variant ->
         def flavors = variant.productFlavors.collectEntries { [(it.first): it.second] }
-        variant.enable = flavors.mode == 'leanback' && flavors.abi == 'universal'
+        variant.enable = flavors.mode == 'leanback'
     }
     onVariants(selector().withBuildType('release')) { variant ->
         def flavors = variant.productFlavors.collectEntries { [(it.first): it.second] }
@@ -225,8 +228,6 @@ dependencies {
     leanbackImplementation libs.leanback
     leanbackImplementation libs.androidautosize
     leanbackImplementation libs.zxing.android.embedded
-    mobileImplementation libs.biometric
-    mobileImplementation libs.zxing.android.embedded
     annotationProcessor libs.room.compiler
     annotationProcessor libs.eventbus.annotation.processor
     annotationProcessor libs.glide.compiler

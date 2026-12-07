@@ -66,7 +66,6 @@ public class PlaybackPerformanceSetting {
     private static final String KEY_AUTO_OVERRIDES_IJK = "perf_ijk_auto_overrides_v1";
 
     public static void ensureInitialized() {
-        PlaybackExperimentSetting.ensureInitialized();
         if (!Prefers.getPrefers().contains(KEY_INITIALIZED)) {
             applyAutoValues();
             Prefers.put(KEY_INITIALIZED, true);
@@ -78,8 +77,6 @@ public class PlaybackPerformanceSetting {
         migrateExoLoadControl();
         migrateExoBackBuffer();
         migrateExoRebuffer();
-        migrateMpvRebuffer();
-        migrateMpvAutoBaseline();
         // The former recommended-profile rollback must not run after the
         // profile list has been consolidated, otherwise an interrupted old
         // rollback could restore a removed profile behind the new UI.
@@ -117,9 +114,6 @@ public class PlaybackPerformanceSetting {
             Prefers.put("render", PlayerSetting.RENDER_SURFACE);
             Prefers.put("tunnel", false);
             Prefers.put("exo_4k_compat", true);
-        } else if (kernel == PlayerSetting.MPV) {
-            MpvPerformanceSetting.applyRecommended();
-            put(KEY_MPV_DV7_HANDLING, DV7_HANDLING_P81);
         } else {
             IjkPerformanceSetting.applyRecommended();
         }
@@ -133,16 +127,13 @@ public class PlaybackPerformanceSetting {
             Prefers.put("render", PlayerSetting.RENDER_SURFACE);
             Prefers.put("tunnel", false);
             Prefers.put("exo_4k_compat", true);
-        } else if (kernel == PlayerSetting.MPV) {
-            MpvPerformanceSetting.applyAuto();
-            put(KEY_MPV_DV7_HANDLING, DV7_HANDLING_P81);
         } else {
             IjkPerformanceSetting.applyRecommended();
         }
     }
 
     private static void applyAutoValues() {
-        for (int kernel : new int[]{PlayerSetting.EXO, PlayerSetting.MPV, PlayerSetting.IJK}) {
+        for (int kernel : new int[]{PlayerSetting.EXO, PlayerSetting.IJK}) {
             applyAutoProfile(kernel);
             Prefers.put(profileKey(kernel), PROFILE_AUTO);
         }
@@ -168,9 +159,6 @@ public class PlaybackPerformanceSetting {
             Prefers.put("render", PlayerSetting.RENDER_SURFACE);
             Prefers.put("tunnel", false);
             Prefers.put("exo_4k_compat", true);
-        } else if (kernel == PlayerSetting.MPV) {
-            MpvPerformanceSetting.applyLightweight();
-            put(KEY_MPV_DV7_HANDLING, DV7_HANDLING_P81);
         } else {
             IjkPerformanceSetting.applyLightweight();
         }
@@ -647,9 +635,7 @@ public class PlaybackPerformanceSetting {
     private static void migrateBufferWatermarks() {
         if (Prefers.getBoolean(KEY_BUFFER_WATERMARKS_MIGRATED)) return;
         int exoProfile = clampProfile(Prefers.getInt(profileKey(PlayerSetting.EXO), PROFILE_RECOMMENDED));
-        int mpvProfile = clampProfile(Prefers.getInt(profileKey(PlayerSetting.MPV), PROFILE_RECOMMENDED));
         if (exoProfile != PROFILE_CUSTOM) ExoPerformanceSetting.applyRebufferPreset(exoProfile);
-        if (mpvProfile != PROFILE_CUSTOM) MpvPerformanceSetting.applyRebufferPreset(mpvProfile);
         Prefers.put(KEY_BUFFER_WATERMARKS_MIGRATED, true);
     }
 
@@ -711,30 +697,6 @@ public class PlaybackPerformanceSetting {
 
     static boolean shouldMigrateExoRebuffer(int profile) {
         return clampProfile(profile) != PROFILE_CUSTOM;
-    }
-
-    private static void migrateMpvRebuffer() {
-        if (Prefers.getBoolean(KEY_MPV_REBUFFER_MIGRATED)) return;
-        int profile = clampProfile(Prefers.getInt(profileKey(PlayerSetting.MPV), PROFILE_RECOMMENDED));
-        if (shouldMigrateMpvRebuffer(profile)) MpvPerformanceSetting.applyRebufferPreset(profile);
-        Prefers.put(KEY_MPV_REBUFFER_MIGRATED, true);
-    }
-
-    static boolean shouldMigrateMpvRebuffer(int profile) {
-        return clampProfile(profile) != PROFILE_CUSTOM;
-    }
-
-    private static void migrateMpvAutoBaseline() {
-        if (Prefers.getBoolean(KEY_MPV_AUTO_BASELINE_MIGRATED)) return;
-        int profile = clampProfile(Prefers.getInt(profileKey(PlayerSetting.MPV), PROFILE_RECOMMENDED));
-        if (shouldMigrateMpvAutoBaseline(profile)) {
-            KernelPerformanceSetting.applyMpvAutoBaselinePreset();
-        }
-        Prefers.put(KEY_MPV_AUTO_BASELINE_MIGRATED, true);
-    }
-
-    static boolean shouldMigrateMpvAutoBaseline(int profile) {
-        return clampProfile(profile) == PROFILE_AUTO;
     }
 
     private static synchronized void migrateAudioPassthroughDefault() {
@@ -809,9 +771,6 @@ public class PlaybackPerformanceSetting {
                 Prefers.put(KEY_PROFILE, PROFILE_AUTO);
             } catch (Throwable ignored) {
             }
-        }
-        if (PlaybackProfileAbSetting.isEnrolled()) {
-            PlaybackProfileAbSetting.putEnrolled(false);
         }
     }
 
@@ -947,11 +906,6 @@ public class PlaybackPerformanceSetting {
             else if (profile == PROFILE_LIGHTWEIGHT) ExoPerformanceSetting.applyLightweight();
             else if (profile == PROFILE_AUTO) ExoPerformanceSetting.applyAuto();
             else ExoPerformanceSetting.applyRecommended();
-        } else if (kernel == PlayerSetting.MPV) {
-            if (profile == PROFILE_COMPATIBLE) MpvPerformanceSetting.applyCompatible();
-            else if (profile == PROFILE_LIGHTWEIGHT) MpvPerformanceSetting.applyLightweight();
-            else if (profile == PROFILE_AUTO) MpvPerformanceSetting.applyAuto();
-            else MpvPerformanceSetting.applyRecommended();
         } else {
             if (profile == PROFILE_COMPATIBLE) IjkPerformanceSetting.applyCompatible();
             else if (profile == PROFILE_LIGHTWEIGHT) IjkPerformanceSetting.applyLightweight();
@@ -1046,7 +1000,6 @@ public class PlaybackPerformanceSetting {
     private static String bufferWatermarksText() {
         return switch (PlayerSetting.getPlayer()) {
             case PlayerSetting.EXO -> "\n起播阈值：" + getExoStartBufferText() + "，重缓冲恢复：" + getExoRebufferText();
-            case PlayerSetting.MPV -> "\n参数优先级：" + MpvPerformanceSetting.getOptionPriorityText() + "，重缓冲恢复：" + secondsText(MpvPerformanceSetting.getRebufferMs());
             default -> "";
         };
     }

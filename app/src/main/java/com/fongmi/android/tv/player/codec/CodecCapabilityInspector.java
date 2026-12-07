@@ -18,7 +18,6 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
-import com.fongmi.android.tv.player.mpv.MpvAutoOutputPolicy;
 
 import java.text.DecimalFormat;
 import java.util.ArrayList;
@@ -100,115 +99,6 @@ public final class CodecCapabilityInspector {
             return "当前媒体轨道没有匹配关键词";
         }
         return "当前媒体轨道 " + matched + "/" + total + "\n\n" + builder;
-    }
-
-    /**
-     * Checks the actual hardware Dolby Vision decoder for the source profile and level.
-     *
-     * <p>Do not use an HEVC decoder returned by a soft MIME match here. A plain Main10
-     * decoder is not evidence that the device can accept and output the requested DV
-     * profile on a direct surface.</p>
-     */
-    public static MpvAutoOutputPolicy.DolbyVisionSupport dolbyVisionSupport(
-            Context context,
-            PlayerEngine.VideoPlaybackDetails details,
-            Format current,
-            int width,
-            int height) {
-        if (context == null || details == null || details.dolbyVisionProfile() <= 0) {
-            return MpvAutoOutputPolicy.DolbyVisionSupport.UNKNOWN;
-        }
-        return dolbyVisionProfileSupport(context, details.dolbyVisionProfile(),
-                details.dolbyVisionLevel(), details.sourceCodecs(), current,
-                width, height);
-    }
-
-    public static MpvAutoOutputPolicy.DolbyVisionSupport dolbyVisionProfileSupport(
-            Context context,
-            int profile,
-            int level,
-            String sourceCodecs,
-            Format current,
-            int width,
-            int height) {
-        if (context == null || profile <= 0) {
-            return MpvAutoOutputPolicy.DolbyVisionSupport.UNKNOWN;
-        }
-        String codecs = sourceCodecs;
-        if (TextUtils.isEmpty(codecs) || !codecMatchesProfile(codecs, profile)) {
-            codecs = level > 0
-                    ? String.format(Locale.US, "dvhe.%02d.%02d", profile, level)
-                    : String.format(Locale.US, "dvhe.%02d", profile);
-        }
-        Format.Builder builder = new Format.Builder()
-                .setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION)
-                .setCodecs(codecs);
-        if (current != null) {
-            if (current.frameRate > 0) builder.setFrameRate(current.frameRate);
-            if (current.averageBitrate > 0) builder.setAverageBitrate(current.averageBitrate);
-            if (current.peakBitrate > 0) builder.setPeakBitrate(current.peakBitrate);
-        }
-        if (width > 0) builder.setWidth(width);
-        if (height > 0) builder.setHeight(height);
-        Format format = builder.build();
-        try {
-            for (androidx.media3.exoplayer.mediacodec.MediaCodecInfo info
-                    : MediaCodecSelector.DEFAULT.getDecoderInfos(
-                    MimeTypes.VIDEO_DOLBY_VISION, false, false)) {
-                if (!info.hardwareAccelerated) continue;
-                if (info.isFormatSupported(context, format)) {
-                    return MpvAutoOutputPolicy.DolbyVisionSupport.SUPPORTED;
-                }
-            }
-            return MpvAutoOutputPolicy.DolbyVisionSupport.UNSUPPORTED;
-        } catch (Throwable ignored) {
-            return MpvAutoOutputPolicy.DolbyVisionSupport.UNKNOWN;
-        }
-    }
-
-    /**
-     * Checks a regular HEVC Main10 decoder for the dimensions/rate of a
-     * Dolby Vision Profile 8.1 base layer. This query is intentionally
-     * separate from the Dolby Vision MIME query: a vendor may advertise
-     * HEVC Main10 while rejecting the Dolby Vision profile or its RPU.
-     */
-    public static MpvAutoOutputPolicy.DolbyVisionSupport hevcHdr10Support(
-            Context context, Format current, int width, int height) {
-        if (context == null) return MpvAutoOutputPolicy.DolbyVisionSupport.UNKNOWN;
-        String codecs = width >= 3840 || height >= 2160
-                ? "hvc1.2.4.L153.B0" : "hvc1.2.4.L120.B0";
-        Format.Builder builder = new Format.Builder()
-                .setSampleMimeType(MimeTypes.VIDEO_H265)
-                .setCodecs(codecs);
-        if (current != null) {
-            if (current.frameRate > 0) builder.setFrameRate(current.frameRate);
-            if (current.averageBitrate > 0) builder.setAverageBitrate(current.averageBitrate);
-            if (current.peakBitrate > 0) builder.setPeakBitrate(current.peakBitrate);
-        }
-        if (width > 0) builder.setWidth(width);
-        if (height > 0) builder.setHeight(height);
-        Format format = builder.build();
-        try {
-            for (androidx.media3.exoplayer.mediacodec.MediaCodecInfo info
-                    : MediaCodecSelector.DEFAULT.getDecoderInfos(
-                    MimeTypes.VIDEO_H265, false, false)) {
-                if (!info.hardwareAccelerated) continue;
-                if (info.isFormatSupported(context, format)) {
-                    return MpvAutoOutputPolicy.DolbyVisionSupport.SUPPORTED;
-                }
-            }
-            return MpvAutoOutputPolicy.DolbyVisionSupport.UNSUPPORTED;
-        } catch (Throwable ignored) {
-            return MpvAutoOutputPolicy.DolbyVisionSupport.UNKNOWN;
-        }
-    }
-
-    private static boolean codecMatchesProfile(String codecs, int profile) {
-        if (TextUtils.isEmpty(codecs)) return false;
-        String expected = String.format(Locale.US, ".%02d.", profile);
-        String first = codecs.split(",", 2)[0].trim().toLowerCase(Locale.US);
-        return (first.startsWith("dvhe.") || first.startsWith("dvh1."))
-                && first.contains(expected);
     }
 
     public static List<CodecEntry> getHardwareDecoders() {

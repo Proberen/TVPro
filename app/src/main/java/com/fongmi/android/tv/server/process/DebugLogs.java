@@ -115,11 +115,6 @@ public class DebugLogs implements Process {
                     DiagnosticControls.startDepth(data.has("seconds") ? data.get("seconds").getAsInt() : 60);
                 }
                 case "/debug/diag/stop" -> DiagnosticCapture.stop("user-stopped");
-                case "/debug/diag/fel-bind" -> {
-                    if (!data.has("consent") || !data.get("consent").getAsBoolean()) return diagnosticMessage(Response.Status.BAD_REQUEST, "需要确认暂停播放进行对照");
-                    DiagnosticControls.startFelBindProbe();
-                }
-                case "/debug/diag/fel-bind-stop" -> DiagnosticControls.stopFelBindProbe();
                 case "/debug/diag/export" -> { return archive(); }
                 default -> { return diagnosticMessage(Response.Status.NOT_FOUND, "未找到操作"); }
             }

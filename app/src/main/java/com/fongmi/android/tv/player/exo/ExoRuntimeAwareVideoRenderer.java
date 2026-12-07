@@ -34,8 +34,7 @@ final class ExoRuntimeAwareVideoRenderer extends MediaCodecVideoRenderer {
             VideoRendererEventListener eventListener,
             ExoDecoderRuntimeSession runtimeSession,
             ExoDecoderRuntimeSession.OutputConfig output,
-            ExoFrameSchedulingExperimentPolicy.Decision
-                    frameSchedulingDecision, ExoDiagnosticCollector diagnostics) {
+            ExoDiagnosticCollector diagnostics) {
         super(builder(
                 context,
                 codecAdapterFactory,
@@ -43,8 +42,7 @@ final class ExoRuntimeAwareVideoRenderer extends MediaCodecVideoRenderer {
                 allowedJoiningTimeMs,
                 enableDecoderFallback,
                 eventHandler,
-                eventListener,
-                frameSchedulingDecision));
+                eventListener));
         this.runtimeSession = runtimeSession;
         this.output = output;
         this.diagnostics = diagnostics;
@@ -92,9 +90,7 @@ final class ExoRuntimeAwareVideoRenderer extends MediaCodecVideoRenderer {
             long allowedJoiningTimeMs,
             boolean enableDecoderFallback,
             Handler eventHandler,
-            VideoRendererEventListener eventListener,
-            ExoFrameSchedulingExperimentPolicy.Decision
-                    frameSchedulingDecision) {
+            VideoRendererEventListener eventListener) {
         Builder builder = new Builder(context)
                 .setCodecAdapterFactory(codecAdapterFactory)
                 .setMediaCodecSelector(mediaCodecSelector)
@@ -102,10 +98,9 @@ final class ExoRuntimeAwareVideoRenderer extends MediaCodecVideoRenderer {
                 .setEnableDecoderFallback(enableDecoderFallback)
                 .setEventHandler(eventHandler)
                 .setEventListener(eventListener)
+                .setEnableDurationToProgressUs(PlaybackPerformanceSetting.isVideoDurationProgressEnabled())
                 .setMaxDroppedFramesToNotify(
                         DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY);
-        ExoFrameSchedulingRendererSettings.from(frameSchedulingDecision)
-                .apply(builder);
         if (PlaybackPerformanceSetting.isLateDropInputEnabled()) {
             builder.experimentalSetLateThresholdToDropDecoderInputUs(
                     ExoUtil.ENHANCED_LATE_THRESHOLD_TO_DROP_INPUT_US);

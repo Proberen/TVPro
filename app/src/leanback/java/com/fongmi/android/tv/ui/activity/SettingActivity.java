@@ -9,7 +9,6 @@ import android.view.View;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.Updater;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
@@ -247,7 +246,10 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     }
 
     private void onVersion(View view) {
-        AboutDialog.show(this, () -> Updater.create().force().start(this));
+        AboutDialog.show(this, () -> {
+            new com.fongmi.android.tv.guanying.GuanyingReleaseUpdates(this).check(true);
+            Notify.show("正在检查 TVPro 更新，请在首页设置查看结果");
+        });
     }
 
     private void setWallDefault(View view) {

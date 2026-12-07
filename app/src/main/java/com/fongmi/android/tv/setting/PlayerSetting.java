@@ -104,15 +104,11 @@ public class PlayerSetting {
     }
 
     public static int sanitizePlayer(int player) {
-        return player == IJK || player == MPV ? player : EXO;
+        return player == IJK ? IJK : EXO;
     }
 
     public static int nextPlayer(int player) {
-        return switch (sanitizePlayer(player)) {
-            case EXO -> IJK;
-            case IJK -> MPV;
-            default -> EXO;
-        };
+        return sanitizePlayer(player) == EXO ? IJK : EXO;
     }
 
     public static int getRender() {
