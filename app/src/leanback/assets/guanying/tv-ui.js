@@ -30,7 +30,7 @@
   }
 
   function reveal(node, side) {
-    if (!node || !node.animate || reduced.matches || document.documentElement.classList.contains('reduce-motion')) return;
+    if (!node || !node.animate || document.hidden || reduced.matches || document.documentElement.classList.contains('reduce-motion')) return;
     if (node._revealAnim) {
       try { node._revealAnim.cancel(); } catch (ignored) {}
     }

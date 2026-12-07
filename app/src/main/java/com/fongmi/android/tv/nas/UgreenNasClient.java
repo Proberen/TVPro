@@ -394,10 +394,43 @@ public final class UgreenNasClient {
                 .put("message", "连接成功：发现 " + dirs + " 个文件夹、" + videos + " 个视频");
     }
 
+    private static final long BROWSE_CACHE_TTL_MS = 45_000L;
+    private static final class CachedBrowse {
+        final long fetchedAt;
+        final BrowseResult result;
+        CachedBrowse(long fetchedAt, BrowseResult result) {
+            this.fetchedAt = fetchedAt;
+            this.result = result;
+        }
+    }
+    private static final android.util.LruCache<String, CachedBrowse> BROWSE_CACHE = new android.util.LruCache<>(32);
+
+    public static void invalidateBrowseCache(String nasId) {
+        if (TextUtils.isEmpty(nasId)) {
+            BROWSE_CACHE.evictAll();
+            return;
+        }
+        String prefix = nasId + "|";
+        for (String key : BROWSE_CACHE.snapshot().keySet()) {
+            if (key.startsWith(prefix)) BROWSE_CACHE.remove(key);
+        }
+    }
+
     /** Browse a folder on UGREEN NAS and enrich video items with badges, artwork, subtitles, and proxy URLs. */
     public static BrowseResult browse(NasConfig config, String relativePath) throws Exception {
+        return browse(config, relativePath, false);
+    }
+
+    public static BrowseResult browse(NasConfig config, String relativePath, boolean forceRefresh) throws Exception {
         Server.get().start();
         String normalized = normalizeRelativePath(relativePath);
+        String cacheKey = config.id + "|" + config.host + ":" + config.effectivePort() + "|" + config.share + "|" + normalized;
+        if (!forceRefresh) {
+            CachedBrowse cached = BROWSE_CACHE.get(cacheKey);
+            if (cached != null && android.os.SystemClock.elapsedRealtime() - cached.fetchedAt < BROWSE_CACHE_TTL_MS) {
+                return cached.result;
+            }
+        }
         List<NasEntry> raw = listRawEntries(config, normalized);
 
         String folderPosterPath = "";
@@ -484,7 +517,9 @@ public final class UgreenNasClient {
         }
 
         String parentPath = parentOf(normalized);
-        return new BrowseResult(config, normalized, parentPath, folderPosterUrl, folders, videos);
+        BrowseResult result = new BrowseResult(config, normalized, parentPath, folderPosterUrl, folders, videos);
+        BROWSE_CACHE.put(cacheKey, new CachedBrowse(android.os.SystemClock.elapsedRealtime(), result));
+        return result;
     }
 
     public static List<NasEntry> listRawEntries(NasConfig config, String relativePath) throws Exception {
@@ -648,27 +683,135 @@ public final class UgreenNasClient {
         public final File file;
         public final long length;
 
+        private final boolean pooled;
+
         SmbFileHandle(SMBClient client, Connection connection, Session session, DiskShare share, File file, long length) {
+            this(client, connection, session, share, file, length, false);
+        }
+
+        SmbFileHandle(SMBClient client, Connection connection, Session session, DiskShare share, File file, long length, boolean pooled) {
             this.client = client;
             this.connection = connection;
             this.session = session;
             this.share = share;
             this.file = file;
             this.length = length;
+            this.pooled = pooled;
         }
 
         @Override
         public void close() {
             closeQuietly(file);
+            if (!pooled) {
+                closeQuietly(share);
+                closeQuietly(session);
+                closeQuietly(connection);
+                closeQuietly(client);
+            }
+        }
+    }
+
+    private static volatile SMBClient sharedSmbClient;
+    private static final java.util.concurrent.ConcurrentHashMap<String, PooledSmbShare> SMB_SHARE_POOL = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static final class PooledSmbShare {
+        final Connection connection;
+        final Session session;
+        final DiskShare share;
+        volatile long lastUsedMs;
+
+        PooledSmbShare(Connection connection, Session session, DiskShare share) {
+            this.connection = connection;
+            this.session = session;
+            this.share = share;
+            this.lastUsedMs = android.os.SystemClock.elapsedRealtime();
+        }
+
+        boolean isHealthy() {
+            try {
+                return connection != null && connection.isConnected() && share != null && share.isConnected();
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        void close() {
             closeQuietly(share);
             closeQuietly(session);
             closeQuietly(connection);
-            closeQuietly(client);
+        }
+    }
+
+    private static SMBClient getSharedSmbClient() {
+        SMBClient c = sharedSmbClient;
+        if (c == null) {
+            synchronized (UgreenNasClient.class) {
+                c = sharedSmbClient;
+                if (c == null) {
+                    sharedSmbClient = c = new SMBClient(smbConfig());
+                }
+            }
+        }
+        return c;
+    }
+
+    private static String smbPoolKey(NasConfig config) {
+        return config.host + ":" + config.effectivePort() + "|" + config.share + "|"
+                + config.username + "|" + (config.password == null ? 0 : config.password.hashCode());
+    }
+
+    private static PooledSmbShare acquirePooledShare(NasConfig config) throws IOException {
+        String key = smbPoolKey(config);
+        PooledSmbShare existing = SMB_SHARE_POOL.get(key);
+        if (existing != null && existing.isHealthy()) {
+            existing.lastUsedMs = android.os.SystemClock.elapsedRealtime();
+            return existing;
+        }
+        synchronized (SMB_SHARE_POOL) {
+            existing = SMB_SHARE_POOL.get(key);
+            if (existing != null && existing.isHealthy()) {
+                existing.lastUsedMs = android.os.SystemClock.elapsedRealtime();
+                return existing;
+            }
+            if (existing != null) {
+                SMB_SHARE_POOL.remove(key, existing);
+                existing.close();
+            }
+            Connection conn = null;
+            Session session = null;
+            DiskShare share = null;
+            try {
+                conn = getSharedSmbClient().connect(config.host, config.effectivePort());
+                session = conn.authenticate(smbAuth(config));
+                share = (DiskShare) session.connectShare(config.share);
+                PooledSmbShare fresh = new PooledSmbShare(conn, session, share);
+                SMB_SHARE_POOL.put(key, fresh);
+                return fresh;
+            } catch (Exception e) {
+                closeQuietly(share);
+                closeQuietly(session);
+                closeQuietly(conn);
+                if (e instanceof IOException io) throw io;
+                throw new IOException(e.getMessage(), e);
+            }
+        }
+    }
+
+    private static void evictPooledShare(NasConfig config, PooledSmbShare broken) {
+        String key = smbPoolKey(config);
+        synchronized (SMB_SHARE_POOL) {
+            if (SMB_SHARE_POOL.remove(key, broken)) {
+                broken.close();
+            }
         }
     }
 
     static SmbConfig smbConfig() {
         return SmbConfig.builder()
+                .withReadBufferSize(1024 * 1024)
+                .withWriteBufferSize(1024 * 1024)
+                .withMultiProtocolNegotiate(true)
+                .withDfsEnabled(false)
                 .withTimeout(15, TimeUnit.SECONDS)
                 .withSoTimeout(30, TimeUnit.SECONDS)
                 .build();
@@ -685,65 +828,83 @@ public final class UgreenNasClient {
         }
         String fullPath = joinPath(config.basePath, relativePath);
         String smbDir = fullPath.replace('/', '\\');
-        try (SMBClient client = new SMBClient(smbConfig());
-             Connection conn = client.connect(config.host, config.effectivePort());
-             Session session = conn.authenticate(smbAuth(config));
-             DiskShare share = (DiskShare) session.connectShare(config.share)) {
-            List<FileIdBothDirectoryInformation> raw = share.list(smbDir);
-            List<NasEntry> entries = new ArrayList<>();
-            for (FileIdBothDirectoryInformation info : raw) {
-                String name = info.getFileName();
-                if (TextUtils.isEmpty(name) || SKIP_NAMES.contains(name) || name.startsWith("._")) continue;
-                boolean isDir = EnumWithValue.EnumUtils.isSet(info.getFileAttributes(), FileAttributes.FILE_ATTRIBUTE_DIRECTORY);
-                String entryRel = TextUtils.isEmpty(relativePath) ? name : (relativePath + "/" + name);
-                entries.add(new NasEntry(name, entryRel, isDir, info.getEndOfFile(), ""));
+        PooledSmbShare pooled = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                pooled = acquirePooledShare(config);
+                List<FileIdBothDirectoryInformation> raw = pooled.share.list(smbDir);
+                List<NasEntry> entries = new ArrayList<>();
+                for (FileIdBothDirectoryInformation info : raw) {
+                    String name = info.getFileName();
+                    if (TextUtils.isEmpty(name) || SKIP_NAMES.contains(name) || name.startsWith("._")) continue;
+                    boolean isDir = EnumWithValue.EnumUtils.isSet(info.getFileAttributes(), FileAttributes.FILE_ATTRIBUTE_DIRECTORY);
+                    String entryRel = TextUtils.isEmpty(relativePath) ? name : (relativePath + "/" + name);
+                    entries.add(new NasEntry(name, entryRel, isDir, info.getEndOfFile(), ""));
+                }
+                return entries;
+            } catch (SMBApiException e) {
+                String status = e.getStatus() == null ? "" : e.getStatus().name();
+                if (status.contains("LOGON_FAILURE") || status.contains("ACCESS_DENIED")) {
+                    if (pooled != null) evictPooledShare(config, pooled);
+                    throw new IOException("SMB 账号或密码错误，请检查绿联 NAS 账户与共享文件夹访问权限", e);
+                }
+                if (status.contains("BAD_NETWORK_NAME")) {
+                    if (pooled != null) evictPooledShare(config, pooled);
+                    throw new IOException("共享文件夹「" + config.share + "」不存在，请确认绿联 NAS 共享文件夹名称", e);
+                }
+                if (attempt == 0 && pooled != null) {
+                    evictPooledShare(config, pooled);
+                    continue;
+                }
+                throw new IOException("SMB 访问失败：" + e.getMessage(), e);
+            } catch (Exception e) {
+                if (pooled != null) evictPooledShare(config, pooled);
+                if (attempt == 0) continue;
+                throw new IOException("无法连接绿联 NAS SMB（" + config.host + ":" + config.effectivePort() + "）：" + friendlyNetError(e), e);
             }
-            return entries;
-        } catch (SMBApiException e) {
-            String status = e.getStatus() == null ? "" : e.getStatus().name();
-            if (status.contains("LOGON_FAILURE") || status.contains("ACCESS_DENIED")) {
-                throw new IOException("SMB 账号或密码错误，请检查绿联 NAS 账户与共享文件夹访问权限", e);
-            }
-            if (status.contains("BAD_NETWORK_NAME")) {
-                throw new IOException("共享文件夹「" + config.share + "」不存在，请确认绿联 NAS 共享文件夹名称", e);
-            }
-            throw new IOException("SMB 访问失败：" + e.getMessage(), e);
-        } catch (Exception e) {
-            throw new IOException("无法连接绿联 NAS SMB（" + config.host + ":" + config.effectivePort() + "）：" + friendlyNetError(e), e);
         }
+        throw new IOException("无法连接绿联 NAS SMB");
     }
 
     public static SmbFileHandle openSmbFile(NasConfig config, String relativePath) throws IOException {
         String fullPath = joinPath(config.basePath, normalizeRelativePath(relativePath));
         String smbPath = fullPath.replace('/', '\\');
-        SMBClient client = null;
-        Connection conn = null;
-        Session session = null;
-        DiskShare share = null;
-        File file = null;
-        try {
-            client = new SMBClient(smbConfig());
-            conn = client.connect(config.host, config.effectivePort());
-            session = conn.authenticate(smbAuth(config));
-            share = (DiskShare) session.connectShare(config.share);
-            file = share.openFile(
-                    smbPath,
-                    EnumSet.of(AccessMask.FILE_READ_DATA, AccessMask.FILE_READ_ATTRIBUTES),
-                    null,
-                    SMB2ShareAccess.ALL,
-                    SMB2CreateDisposition.FILE_OPEN,
-                    null
-            );
-            long len = file.getFileInformation().getStandardInformation().getEndOfFile();
-            return new SmbFileHandle(client, conn, session, share, file, len);
-        } catch (Exception e) {
-            closeQuietly(file);
-            closeQuietly(share);
-            closeQuietly(session);
-            closeQuietly(conn);
-            closeQuietly(client);
-            throw new IOException("SMB 打开文件失败：" + e.getMessage(), e);
+        PooledSmbShare pooled = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            File file = null;
+            try {
+                pooled = acquirePooledShare(config);
+                file = pooled.share.openFile(
+                        smbPath,
+                        EnumSet.of(AccessMask.FILE_READ_DATA, AccessMask.FILE_READ_ATTRIBUTES),
+                        null,
+                        SMB2ShareAccess.ALL,
+                        SMB2CreateDisposition.FILE_OPEN,
+                        null
+                );
+                long len = file.getFileInformation().getStandardInformation().getEndOfFile();
+                return new SmbFileHandle(getSharedSmbClient(), pooled.connection, pooled.session, pooled.share, file, len, true);
+            } catch (SMBApiException e) {
+                closeQuietly(file);
+                String status = e.getStatus() == null ? "" : e.getStatus().name();
+                boolean fileLevelError = status.contains("OBJECT_NAME_NOT_FOUND")
+                        || status.contains("OBJECT_PATH_NOT_FOUND")
+                        || status.contains("ACCESS_DENIED")
+                        || status.contains("SHARING_VIOLATION");
+                if (fileLevelError) {
+                    throw new IOException("SMB 打开文件失败：" + e.getMessage(), e);
+                }
+                if (pooled != null) evictPooledShare(config, pooled);
+                if (attempt == 0) continue;
+                throw new IOException("SMB 打开文件失败：" + e.getMessage(), e);
+            } catch (Exception e) {
+                closeQuietly(file);
+                if (pooled != null) evictPooledShare(config, pooled);
+                if (attempt == 0) continue;
+                throw new IOException("SMB 打开文件失败：" + e.getMessage(), e);
+            }
         }
+        throw new IOException("SMB 打开文件失败");
     }
 
     // ==================== HTTP Clients (LAN self-signed TLS only) ====================
@@ -770,8 +931,15 @@ public final class UgreenNasClient {
         return streamClient;
     }
 
+    private static final okhttp3.ConnectionPool LAN_POOL = new okhttp3.ConnectionPool(16, 2, TimeUnit.MINUTES);
+
     private static OkHttpClient buildLanHttpClient(long connectSec, long readSec) {
+        okhttp3.Dispatcher dispatcher = new okhttp3.Dispatcher();
+        dispatcher.setMaxRequests(64);
+        dispatcher.setMaxRequestsPerHost(16);
         OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                .dispatcher(dispatcher)
+                .connectionPool(LAN_POOL)
                 .connectTimeout(connectSec, TimeUnit.SECONDS)
                 .readTimeout(readSec, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)

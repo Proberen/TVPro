@@ -22,13 +22,33 @@ import dalvik.system.DexClassLoader;
 public class BaseLoader {
 
     private final JarLoader jarLoader;
-    private final PyLoader pyLoader;
-    private final JsLoader jsLoader;
+    private volatile PyLoader pyLoader;
+    private volatile JsLoader jsLoader;
 
     private BaseLoader() {
         jarLoader = new JarLoader();
-        pyLoader = new PyLoader();
-        jsLoader = new JsLoader();
+    }
+
+    private PyLoader py() {
+        PyLoader loader = pyLoader;
+        if (loader == null) {
+            synchronized (this) {
+                loader = pyLoader;
+                if (loader == null) pyLoader = loader = new PyLoader();
+            }
+        }
+        return loader;
+    }
+
+    private JsLoader js() {
+        JsLoader loader = jsLoader;
+        if (loader == null) {
+            synchronized (this) {
+                loader = jsLoader;
+                if (loader == null) jsLoader = loader = new JsLoader();
+            }
+        }
+        return loader;
     }
 
     public static BaseLoader get() {
@@ -50,14 +70,16 @@ public class BaseLoader {
     public void clear() {
         Task.execute(() -> {
             jarLoader.clear();
-            pyLoader.clear();
-            jsLoader.clear();
+            PyLoader py = pyLoader;
+            if (py != null) py.clear();
+            JsLoader js = jsLoader;
+            if (js != null) js.clear();
         });
     }
 
     public Spider getSpider(String key, String api, String ext, String jar) {
-        if (isPy(api)) return pyLoader.getSpider(key, api, ext);
-        else if (isJs(api)) return jsLoader.getSpider(key, api, ext, jar);
+        if (isPy(api)) return py().getSpider(key, api, ext);
+        else if (isJs(api)) return js().getSpider(key, api, ext, jar);
         else if (isCsp(api)) return jarLoader.getSpider(key, api, ext, jar);
         else return new SpiderNull();
     }
@@ -71,15 +93,15 @@ public class BaseLoader {
     }
 
     public void setRecent(String key, String api, String jar) {
-        if (isJs(api)) jsLoader.setRecent(key);
-        else if (isPy(api)) pyLoader.setRecent(key);
+        if (isJs(api)) js().setRecent(key);
+        else if (isPy(api)) py().setRecent(key);
         else if (isCsp(api)) jarLoader.setRecent(Util.md5(jar));
     }
 
     public Object[] proxy(Map<String, String> params) throws Exception {
         if (params.containsKey("siteKey")) return getSpider(params.get("siteKey")).proxy(params);
-        if ("js".equals(params.get("do"))) return jsLoader.proxy(params);
-        if ("py".equals(params.get("do"))) return pyLoader.proxy(params);
+        if ("js".equals(params.get("do"))) return js().proxy(params);
+        if ("py".equals(params.get("do"))) return py().proxy(params);
         return jarLoader.proxy(params);
     }
 

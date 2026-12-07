@@ -466,9 +466,23 @@ public class ExoUtil {
         return CodecVideoProfile.unsupported();
     }
 
+    private static volatile android.media.MediaCodecInfo[] cachedRegularCodecs;
+
+    public static void prewarmPlaybackCapability() {
+        getRegularCodecInfos();
+    }
+
+    private static android.media.MediaCodecInfo[] getRegularCodecInfos() {
+        android.media.MediaCodecInfo[] cached = cachedRegularCodecs;
+        if (cached != null) return cached;
+        android.media.MediaCodecInfo[] loaded = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
+        cachedRegularCodecs = loaded;
+        return loaded;
+    }
+
     private static CodecVideoProfile getBestCodecVideoProfile(String mimeType, EnhancedVideoProfile target) {
         CodecVideoProfile best = CodecVideoProfile.unsupported();
-        for (android.media.MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+        for (android.media.MediaCodecInfo info : getRegularCodecInfos()) {
             if (info.isEncoder() || !isHardwareCodec(info)) continue;
             android.media.MediaCodecInfo.VideoCapabilities caps = getVideoCapabilities(info, mimeType);
             if (caps == null) continue;

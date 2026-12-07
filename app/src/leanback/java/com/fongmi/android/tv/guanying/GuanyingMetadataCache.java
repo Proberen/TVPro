@@ -4,6 +4,8 @@ import android.content.Context;
 import android.util.AtomicFile;
 import android.util.LruCache;
 
+import com.fongmi.android.tv.utils.Task;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -21,16 +23,15 @@ import java.util.regex.Pattern;
 
 import okhttp3.HttpUrl;
 
-/** Only public browse responses enter this directory. Plugin manifests and playback data have separate owners. */
+/** Local app-private SWR catalog snapshots for instant cold start across all providers. */
 final class GuanyingMetadataCache {
-    private static final int MAX_FILES = 48, MAX_PAGE_BYTES = 384 * 1024, MAX_BYTES = 4 * 1024 * 1024;
-    private static final long FRESH = TimeUnit.MINUTES.toMillis(30), EXPIRES = TimeUnit.DAYS.toMillis(2);
-    private static final Pattern PRIVATE_TEXT = Pattern.compile("(?i)://|@(?:headers|referer|user-agent|cookie)=|(?:token|sig|sign(?:ature)?|cookie|authorization|password)\\s*[:=]|[\\p{Cntrl}]");
-    private static final Pattern PUBLIC_ID = Pattern.compile("[\\p{L}\\p{N}_./-]{1,100}");
+    private static final int MAX_FILES = 96, MAX_PAGE_BYTES = 512 * 1024, MAX_BYTES = 8 * 1024 * 1024;
+    private static final long FRESH = TimeUnit.MINUTES.toMillis(30), EXPIRES = TimeUnit.DAYS.toMillis(3);
+    private static final Pattern SECRET_PARAM = Pattern.compile("(?i)(?:token|sig|sign(?:ature)?|cookie|authorization|password|expires|auth_key)\\s*[:=]");
     private static final List<String> CARD_FIELDS = List.of("source", "sourceName", "site", "siteName", "title", "remarks", "meta", "group", "workKey");
     private static GuanyingMetadataCache instance;
     private final File directory;
-    private final LruCache<String, String> memory = new LruCache<>(64);
+    private final LruCache<String, String> memory = new LruCache<>(96);
     private long generation;
     private int diskFiles = -1;
     private long diskBytes = -1;
@@ -41,13 +42,18 @@ final class GuanyingMetadataCache {
     }
 
     private GuanyingMetadataCache(Context context) {
-        directory = new File(context.getCacheDir(), "tvpro-public-catalog-v2");
-        File legacy = new File(context.getCacheDir(), "tvpro-public-catalog-v1");
-        File[] old = legacy.listFiles();
-        if (old != null) {
-            for (File f : old) f.delete();
-            legacy.delete();
-        }
+        File cacheDir = context.getCacheDir();
+        directory = new File(cacheDir, "tvpro-catalog-swr-v3");
+        Task.execute(() -> {
+            for (String oldName : new String[]{"tvpro-public-catalog-v1", "tvpro-public-catalog-v2"}) {
+                File legacy = new File(cacheDir, oldName);
+                File[] old = legacy.listFiles();
+                if (old != null) {
+                    for (File f : old) f.delete();
+                    legacy.delete();
+                }
+            }
+        });
     }
 
     static String key(String source, int cid, String site, String group, String sub, int page) {
@@ -144,14 +150,14 @@ final class GuanyingMetadataCache {
         if (rows.length() > 300) return null;
         for (int i = 0; i < rows.length(); i++) {
             JSONObject original = rows.getJSONObject(i), card = new JSONObject();
-            String id = original.getString("id");
-            if (original.optBoolean("folder") || !(id.matches("[0-9]{1,20}") || id.equals("msearch:" + original.optString("title")))) return null;
+            String id = original.optString("id");
+            if (original.optBoolean("folder") || id.isEmpty() || id.length() > 256) return null;
             for (String field : CARD_FIELDS) {
                 String value = original.optString(field);
-                if (!publicText(value)) return null;
+                if (!safeText(value)) return null;
                 card.put(field, value);
             }
-            items.put(card.put("id", id).put("poster", publicPoster(original.optString("poster"))));
+            items.put(card.put("id", id).put("poster", safePoster(original.optString("poster"))));
         }
         JSONObject clean = new JSONObject().put("items", items).put("fetchedAt", page.getLong("fetchedAt"));
         if (page.has("more")) clean.put("more", page.getBoolean("more"));
@@ -177,24 +183,26 @@ final class GuanyingMetadataCache {
     }
 
     private static JSONObject categoryLabel(JSONObject input) throws JSONException {
-        String id = input.getString("id"), name = input.getString("name");
-        return (id.isEmpty() || PUBLIC_ID.matcher(id).matches()) && publicText(name) ? new JSONObject().put("id", id).put("name", name) : null;
+        String id = input.optString("id"), name = input.optString("name");
+        return id.length() <= 256 && safeText(name) ? new JSONObject().put("id", id).put("name", name) : null;
     }
 
-    private static boolean publicText(String value) {
-        return value.length() <= 512 && !PRIVATE_TEXT.matcher(value).find();
+    private static boolean safeText(String value) {
+        return value.length() <= 1024 && !SECRET_PARAM.matcher(value).find();
+    }
+
+    static String safePoster(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        var match = GuanyingArtwork.HEADER.matcher(raw);
+        String clean = match.find() ? raw.substring(0, match.start()).trim() : raw.trim();
+        if (clean.isEmpty() || SECRET_PARAM.matcher(clean).find()) return "";
+        HttpUrl url = HttpUrl.parse(clean.startsWith("//") ? "https:" + clean : clean);
+        if (url == null || !url.username().isEmpty() || !url.password().isEmpty()) return "";
+        return url.toString();
     }
 
     static String publicPoster(String raw) {
-        var match = GuanyingArtwork.HEADER.matcher(raw);
-        String clean = match.find() ? raw.substring(0, match.start()).trim() : raw.trim();
-        HttpUrl url = HttpUrl.parse(clean.startsWith("//") ? "https:" + clean : clean);
-        if (url == null || url.port() != HttpUrl.defaultPort(url.scheme()) || !url.username().isEmpty()
-                || !url.password().isEmpty() || url.query() != null || url.fragment() != null) return "";
-        String path = url.encodedPath();
-        boolean douban = url.host().endsWith(".doubanio.com") && path.matches("/view/(?:photo|celebrity|subject)/[A-Za-z0-9_/-]+/public/p?[0-9]+\\.(?:jpg|jpeg|png|webp)");
-        boolean tmdb = url.host().equals("image.tmdb.org") && path.matches("/t/p/(?:w[0-9]+|original)/[A-Za-z0-9]+\\.(?:jpg|png)");
-        return douban || tmdb ? url.toString() : "";
+        return safePoster(raw);
     }
 
     private File[] files() {

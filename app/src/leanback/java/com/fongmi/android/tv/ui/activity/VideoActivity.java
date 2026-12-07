@@ -1459,6 +1459,15 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             setPlayer(ready);
             return;
         }
+        String preKey = getKey() + "\u001f" + playFlag + "\u001f" + episode.getUrl();
+        Result preResolved = mPreResolvedEpisodes.remove(preKey);
+        if (preResolved != null && !preResolved.getRealUrl().isEmpty()) {
+            updateHistory(episode);
+            mBinding.widget.title.setSelected(true);
+            showProgress();
+            setPlayer(preResolved);
+            return;
+        }
         if (isDirectPlayback()) {
             DirectPlayback binding = mDirectPlayback;
             mViewModel.playerContent(() -> binding.player(playFlag, episode.getUrl()));
@@ -1467,6 +1476,37 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mBinding.widget.title.setSelected(true);
         updateHistory(episode);
         showProgress();
+    }
+
+    private final java.util.Map<String, Result> mPreResolvedEpisodes = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Runnable mPreResolveNextTask = this::preResolveNextEpisodeAsync;
+
+    private void scheduleNextEpisodePreResolve() {
+        App.removeCallbacks(mPreResolveNextTask);
+        if (isDirectPlayback() || isNasPlayback() || mEpisodeAdapter == null || getFlag() == null) return;
+        App.post(mPreResolveNextTask, 2200);
+    }
+
+    private void preResolveNextEpisodeAsync() {
+        if (isFinishing() || isDestroyed() || isDirectPlayback() || isNasPlayback()) return;
+        if (mEpisodeAdapter == null || getFlag() == null || mEpisodeAdapter.getItemCount() < 2) return;
+        Episode nextEp = mHistory != null && mHistory.isRevPlay() ? mEpisodeAdapter.getPrev() : mEpisodeAdapter.getNext();
+        if (nextEp == null || nextEp.isSelected() || TextUtils.isEmpty(nextEp.getUrl())) return;
+        String siteKey = getKey();
+        String playFlag = getEpisodePlayFlag(getFlag(), nextEp);
+        String epUrl = nextEp.getUrl();
+        String cacheKey = siteKey + "\u001f" + playFlag + "\u001f" + epUrl;
+        if (mPreResolvedEpisodes.containsKey(cacheKey)) return;
+        Task.execute(() -> {
+            try {
+                Result res = SiteApi.playerContent(siteKey, playFlag, epUrl);
+                if (res != null && !res.getRealUrl().isEmpty() && !res.hasMsg()) {
+                    if (mPreResolvedEpisodes.size() >= 4) mPreResolvedEpisodes.clear();
+                    mPreResolvedEpisodes.put(cacheKey, res);
+                }
+            } catch (Throwable ignored) {
+            }
+        });
     }
 
     private void setPlayer(Result result) {
@@ -1507,6 +1547,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             mRequestId = null;
         }
         startPlayer(getHistoryKey(), result, isUseParse(), getSite().getTimeout(), metadata, mInitialPlaybackPosition);
+        scheduleNextEpisodePreResolve();
         SpiderDebug.log("video-flow", "startPlayer return cost=%dms sincePlayerStart=%dms", System.currentTimeMillis() - start, System.currentTimeMillis() - playerStartTime);
     }
 
@@ -4303,7 +4344,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (TextUtils.isEmpty(url)) return;
         long pos = completed ? 0L : Math.max(0L, mHistory.getPosition());
         long dur = Math.max(0L, mHistory.getDuration());
-        com.fongmi.android.tv.nas.UgreenNasStore.saveProgressForStreamUrl(url, pos, dur);
+        Task.execute(() -> com.fongmi.android.tv.nas.UgreenNasStore.saveProgressForStreamUrl(url, pos, dur));
     }
 
     private void persistHistory(Runnable write) {
@@ -7294,7 +7335,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         dismissQuickSearchDialog();
         RefreshEvent.keep();
         suppressDialogReturnFocus();
-        App.removeCallbacks(mR1, mR2, mR3, mR4, mAudioRefreshLyricsRunnable, mApplyAudioBackgroundRunnable, mHideAudioFocusRunnable);
+        App.removeCallbacks(mR1, mR2, mR3, mR4, mAudioRefreshLyricsRunnable, mApplyAudioBackgroundRunnable, mHideAudioFocusRunnable, mPreResolveNextTask);
+        mPreResolvedEpisodes.clear();
         stopAudioCoverRotation();
         if (mOsd != null) mOsd.release();
         mViewModel.getResult().removeObserver(mObserveDetail);

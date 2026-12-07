@@ -4,7 +4,11 @@ import static fi.iki.elonen.NanoHTTPD.MIME_PLAINTEXT;
 import static fi.iki.elonen.NanoHTTPD.newChunkedResponse;
 import static fi.iki.elonen.NanoHTTPD.newFixedLengthResponse;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.Build;
 import android.text.TextUtils;
+import android.util.LruCache;
 
 import com.fongmi.android.tv.nas.UgreenNasClient;
 import com.fongmi.android.tv.nas.UgreenNasStore;
@@ -12,6 +16,7 @@ import com.fongmi.android.tv.nas.UgreenNasStore.NasConfig;
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.impl.Process;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -30,6 +35,24 @@ import fi.iki.elonen.NanoHTTPD.Response.Status;
 public final class UgreenNasProcess implements Process {
 
     private static final Pattern URI_ATTR_RE = Pattern.compile("URI=\"([^\"]+)\"");
+    private static final int ART_MAX_RAW_BYTES = 10 * 1024 * 1024;
+    private static final int ART_MAX_DIM = 640;
+
+    private static final class CachedArt {
+        final byte[] bytes;
+        final String mime;
+        CachedArt(byte[] bytes, String mime) {
+            this.bytes = bytes;
+            this.mime = mime;
+        }
+    }
+
+    private static final LruCache<String, CachedArt> ART_CACHE = new LruCache<String, CachedArt>(12 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String key, CachedArt value) {
+            return Math.max(1, value.bytes.length);
+        }
+    };
 
     @Override
     public boolean isRequest(IHTTPSession session, String url) {
@@ -56,6 +79,9 @@ public final class UgreenNasProcess implements Process {
             if (!headOnly && url.startsWith("/nas/stream") && "m3u8".equals(UgreenNasClient.extensionOf(relPath))) {
                 return serveRewrittenM3u8(config, relPath, mime);
             }
+            if (!headOnly && cacheableArt) {
+                return serveDownsampledArt(config, relPath, mime);
+            }
             Response resp = config.isSmb()
                     ? serveSmb(config, relPath, mime, rangeHeader, headOnly)
                     : serveWebDav(config, relPath, mime, rangeHeader, headOnly);
@@ -66,6 +92,64 @@ public final class UgreenNasProcess implements Process {
         } catch (Exception e) {
             return Nano.error(Status.INTERNAL_ERROR, e.getMessage() == null ? "NAS stream error" : e.getMessage());
         }
+    }
+
+    /** Downsample multi-MB NAS posters/fanart to TV-safe resolution & cache in RAM so 2GB TVs never OOM. */
+    private Response serveDownsampledArt(NasConfig config, String relPath, String fallbackMime) throws IOException {
+        String key = config.id + "|" + UgreenNasClient.normalizeRelativePath(relPath);
+        CachedArt cached = ART_CACHE.get(key);
+        if (cached != null) {
+            Response r = newFixedLengthResponse(Status.OK, cached.mime, new ByteArrayInputStream(cached.bytes), cached.bytes.length);
+            r.addHeader("Cache-Control", "public, max-age=3600, immutable");
+            return r;
+        }
+        byte[] raw = readSmallNasFile(config, relPath, ART_MAX_RAW_BYTES);
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(raw, 0, raw.length, bounds);
+        CachedArt result;
+        if (bounds.outWidth > 0 && bounds.outHeight > 0
+                && (bounds.outWidth > ART_MAX_DIM || bounds.outHeight > ART_MAX_DIM || raw.length > 220 * 1024)) {
+            int sample = 1;
+            while ((bounds.outWidth / (sample * 2)) >= ART_MAX_DIM || (bounds.outHeight / (sample * 2)) >= ART_MAX_DIM) {
+                sample *= 2;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap decoded = BitmapFactory.decodeByteArray(raw, 0, raw.length, opts);
+            if (decoded != null) {
+                Bitmap scaled = decoded;
+                try {
+                    float ratio = Math.min((float) ART_MAX_DIM / decoded.getWidth(), (float) ART_MAX_DIM / decoded.getHeight());
+                    if (ratio < 0.85f) {
+                        scaled = Bitmap.createScaledBitmap(decoded, Math.max(1, Math.round(decoded.getWidth() * ratio)),
+                                Math.max(1, Math.round(decoded.getHeight() * ratio)), true);
+                    }
+                    ByteArrayOutputStream out = new ByteArrayOutputStream(32 * 1024);
+                    Bitmap.CompressFormat fmt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                            ? Bitmap.CompressFormat.WEBP_LOSSY : Bitmap.CompressFormat.WEBP;
+                    if (scaled.compress(fmt, 82, out)) {
+                        result = new CachedArt(out.toByteArray(), "image/webp");
+                    } else {
+                        out.reset();
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out);
+                        result = new CachedArt(out.toByteArray(), "image/jpeg");
+                    }
+                } finally {
+                    if (scaled != decoded) scaled.recycle();
+                    decoded.recycle();
+                }
+            } else {
+                result = new CachedArt(raw, fallbackMime);
+            }
+        } else {
+            result = new CachedArt(raw, fallbackMime);
+        }
+        ART_CACHE.put(key, result);
+        Response r = newFixedLengthResponse(Status.OK, result.mime, new ByteArrayInputStream(result.bytes), result.bytes.length);
+        r.addHeader("Cache-Control", "public, max-age=3600, immutable");
+        return r;
     }
 
     /** Rewrite relative segment/init URIs inside NAS-hosted .m3u8 playlists so ExoPlayer/MPV fetches each segment via /nas/stream. */
@@ -247,9 +331,16 @@ public final class UgreenNasProcess implements Process {
         }
     }
 
+    /**
+     * Buffered 512 KiB read-ahead stream over SMB2/3 so NanoHTTPD's hardcoded 16 KiB copy loop
+     * serves from RAM instead of issuing one synchronous LAN SMB READ RPC per 16 KiB!
+     */
     private static final class SmbRangeInputStream extends InputStream {
-        private static final int MAX_CHUNK = 256 * 1024;
+        private static final int READ_AHEAD_CHUNK = 512 * 1024;
         private final UgreenNasClient.SmbFileHandle handle;
+        private final byte[] buffer = new byte[READ_AHEAD_CHUNK];
+        private int bufPos = 0;
+        private int bufLen = 0;
         private long offset;
         private long remaining;
         private boolean closed;
@@ -260,29 +351,43 @@ public final class UgreenNasProcess implements Process {
             this.remaining = length;
         }
 
-        @Override
-        public int read() throws IOException {
-            byte[] one = new byte[1];
-            int n = read(one, 0, 1);
-            return n < 0 ? -1 : (one[0] & 0xFF);
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws IOException {
+        private int refill() throws IOException {
+            bufPos = 0;
+            bufLen = 0;
             if (closed || remaining <= 0) return -1;
-            int toRead = (int) Math.min(Math.min(len, MAX_CHUNK), remaining);
+            int toRead = (int) Math.min(buffer.length, remaining);
             try {
-                int read = handle.file.read(b, offset, off, toRead);
+                int read = handle.file.read(buffer, offset, 0, toRead);
                 if (read <= 0) {
                     remaining = 0;
                     return -1;
                 }
                 offset += read;
                 remaining -= read;
+                bufLen = read;
                 return read;
             } catch (Exception e) {
                 throw new IOException("SMB read failed", e);
             }
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (closed) return -1;
+            if (bufPos >= bufLen && refill() < 0) return -1;
+            return buffer[bufPos++] & 0xFF;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (closed) return -1;
+            if (len <= 0) return 0;
+            if (bufPos >= bufLen && refill() < 0) return -1;
+            int avail = bufLen - bufPos;
+            int copy = Math.min(avail, len);
+            System.arraycopy(buffer, bufPos, b, off, copy);
+            bufPos += copy;
+            return copy;
         }
 
         @Override

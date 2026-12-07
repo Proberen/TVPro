@@ -13,10 +13,12 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.Call;
@@ -39,16 +41,26 @@ final class GuanyingSuggestions {
             }
             if (words.size() < LIMIT) {
                 String pattern = term.toLowerCase(Locale.ROOT);
-                for (String card : catalog.localCards()) {
-                    String title = new JSONObject(card).optString("title");
+                for (String title : catalog.localTitles()) {
                     if (title.toLowerCase(Locale.ROOT).contains(pattern)) add(words, title);
                     if (words.size() == LIMIT) break;
                 }
             }
             if (!localOnly && words.size() < LIMIT && !term.contains("://")) {
-                long deadline = SystemClock.elapsedRealtime() + 1700;
-                appendRemote(words, term, false, deadline);
-                if (words.size() < LIMIT) appendRemote(words, term, true, deadline);
+                long deadline = SystemClock.elapsedRealtime() + 900;
+                CompletableFuture<List<String>> iqiyi = CompletableFuture.supplyAsync(() -> fetchRemote(term, false, deadline));
+                CompletableFuture<List<String>> tencent = CompletableFuture.supplyAsync(() -> fetchRemote(term, true, deadline));
+                for (CompletableFuture<List<String>> future : List.of(iqiyi, tencent)) {
+                    long rem = Math.max(1L, deadline - SystemClock.elapsedRealtime());
+                    try {
+                        for (String w : future.get(rem, TimeUnit.MILLISECONDS)) {
+                            add(words, w);
+                            if (words.size() == LIMIT) break;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    if (words.size() == LIMIT) break;
+                }
             }
         }
         return new JSONObject().put("seq", args.getLong("seq")).put("items", new JSONArray(words));
@@ -60,23 +72,24 @@ final class GuanyingSuggestions {
         if (!text.isEmpty() && text.length() <= 160 && !text.contains("://")) words.add(text);
     }
 
-    private static void appendRemote(Set<String> words, String term, boolean tencent, long deadline) {
-        long remaining = Math.min(1000, deadline - SystemClock.elapsedRealtime());
-        if (remaining <= 0 || Thread.currentThread().isInterrupted()) return;
+    private static List<String> fetchRemote(String term, boolean tencent, long deadline) {
+        List<String> out = new ArrayList<>();
+        long remaining = Math.min(800, deadline - SystemClock.elapsedRealtime());
+        if (remaining <= 0 || Thread.currentThread().isInterrupted()) return out;
         try {
             Call call = OkHttp.newCall(tencent ? SearchSuggest.tencentUrl(term) : SearchSuggest.iqiyiUrl(term));
             call.timeout().timeout(remaining, TimeUnit.MILLISECONDS);
             try (Response response = call.execute()) {
-                if (!response.isSuccessful() || response.body() == null || response.body().source().request(64 * 1024 + 1)) return;
+                if (!response.isSuccessful() || response.body() == null || response.body().source().request(64 * 1024 + 1)) return out;
                 String body = response.body().string();
                 List<Word.Data> rows = tencent ? SearchSuggest.parseTencent(body) : SearchSuggest.parseIqiyi(body);
                 for (Word.Data word : SearchSuggest.merge(rows, List.of())) {
-                    add(words, word.getTitle());
-                    if (words.size() == LIMIT) break;
+                    if (word != null && word.getTitle() != null) out.add(word.getTitle());
+                    if (out.size() >= LIMIT) break;
                 }
             }
         } catch (Exception ignored) {
-            // Local titles and any successful provider are still returned for this input.
         }
+        return out;
     }
 }

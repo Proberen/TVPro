@@ -325,11 +325,18 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     protected boolean seekTo(long deltaMs) {
+        if (deltaMs == 0) return false;
         long targetMs = Math.max(0, player().getPosition() + deltaMs);
         long durationMs = player().getDuration();
         boolean seekToEnd = durationMs > 0 && targetMs >= durationMs;
-        mController.seekTo(seekToEnd ? durationMs : targetMs);
-        if (!seekToEnd) mController.play();
+        long finalTarget = seekToEnd ? durationMs : targetMs;
+        if (mService != null) {
+            player().seekTo(finalTarget);
+            if (!seekToEnd && !player().isPlaying()) player().play();
+        } else {
+            mController.seekTo(finalTarget);
+            if (!seekToEnd) mController.play();
+        }
         return seekToEnd;
     }
 

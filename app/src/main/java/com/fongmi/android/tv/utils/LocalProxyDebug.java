@@ -5,6 +5,7 @@ import android.text.TextUtils;
 
 import com.fongmi.android.tv.player.PlaybackRoute;
 import com.fongmi.android.tv.player.PlaybackRouteCapabilities;
+import com.fongmi.android.tv.server.Server;
 import com.github.catvod.crawler.DebugLogStore;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Path;
@@ -41,7 +42,12 @@ public final class LocalProxyDebug {
     }
 
     public static boolean shouldAwaitReady(String url) {
-        return isLocalProxyUrl(url) && getPort(url) > 0;
+        if (!isLocalProxyUrl(url)) return false;
+        int port = getPort(url);
+        if (port <= 0) return false;
+        // Skip dummy TCP probe & thread-pool hop when targeting our already-running in-process NanoHTTPD Server.
+        if (Server.get().isRunning() && Server.get().getPort() == port) return false;
+        return true;
     }
 
     public static boolean awaitReady(String url, long timeoutMs) {

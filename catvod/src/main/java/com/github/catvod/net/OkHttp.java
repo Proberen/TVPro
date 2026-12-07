@@ -25,6 +25,8 @@ import javax.net.ssl.X509TrustManager;
 
 import okhttp3.Call;
 import okhttp3.Connection;
+import okhttp3.ConnectionPool;
+import okhttp3.Dispatcher;
 import okhttp3.EventListener;
 import okhttp3.FormBody;
 import okhttp3.Headers;
@@ -47,6 +49,7 @@ public class OkHttp {
     private OkProxySelector selector;
     private OkHttpClient client;
     private OkHttpClient player;
+    private OkHttpClient artwork;
     private OkDns dns;
 
     public static OkHttp get() {
@@ -91,6 +94,7 @@ public class OkHttp {
         try {
             if (get().client != null) get().client.connectionPool().evictAll();
             if (get().player != null) get().player.connectionPool().evictAll();
+            if (get().artwork != null) get().artwork.connectionPool().evictAll();
             SpiderDebug.log("proxy", "connection pool evicted");
         } catch (Throwable e) {
             SpiderDebug.log("proxy", "connection pool evict failed error=%s", e.getMessage());
@@ -99,14 +103,40 @@ public class OkHttp {
 
     public static synchronized OkHttpClient client() {
         if (get().client != null) return get().client;
-        return get().client = getBuilder().build();
+        Dispatcher dispatcher = new Dispatcher();
+        dispatcher.setMaxRequests(128);
+        dispatcher.setMaxRequestsPerHost(16);
+        return get().client = getBuilder()
+                .dispatcher(dispatcher)
+                .connectionPool(new ConnectionPool(32, 5, TimeUnit.MINUTES))
+                .build();
     }
 
     public static synchronized OkHttpClient player() {
         if (get().player != null) return get().player;
+        Dispatcher dispatcher = new Dispatcher();
+        dispatcher.setMaxRequests(96);
+        dispatcher.setMaxRequestsPerHost(24);
         return get().player = getBuilder()
+                .dispatcher(dispatcher)
+                .connectionPool(new ConnectionPool(20, 5, TimeUnit.MINUTES))
                 .addInterceptor(new KuaishouMediaFallbackInterceptor())
                 .eventListenerFactory(call -> SpiderDebug.isEnabled() ? new DebugEventListener() : EventListener.NONE)
+                .build();
+    }
+
+    public static synchronized OkHttpClient artwork() {
+        if (get().artwork != null) return get().artwork;
+        Dispatcher dispatcher = new Dispatcher();
+        dispatcher.setMaxRequests(64);
+        dispatcher.setMaxRequestsPerHost(12);
+        return get().artwork = getBuilder()
+                .dispatcher(dispatcher)
+                .connectionPool(new ConnectionPool(24, 5, TimeUnit.MINUTES))
+                .connectTimeout(2500, TimeUnit.MILLISECONDS)
+                .readTimeout(3500, TimeUnit.MILLISECONDS)
+                .writeTimeout(2500, TimeUnit.MILLISECONDS)
+                .callTimeout(4500, TimeUnit.MILLISECONDS)
                 .build();
     }
 

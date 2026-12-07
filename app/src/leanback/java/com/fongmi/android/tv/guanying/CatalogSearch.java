@@ -4,6 +4,7 @@ import android.os.SystemClock;
 
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.setting.SiteHealthStore;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -23,7 +24,7 @@ final class CatalogSearch {
     record Hits(Site site, Result result) {}
     @FunctionalInterface
     interface Search { Result read(Site site) throws Exception; }
-    private static final int WORKERS = 5;
+    private static final int WORKERS = 8;
     private static final ThreadPoolExecutor POOL = new ThreadPoolExecutor(WORKERS, WORKERS, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(WORKERS * 2));
     static {
         POOL.allowCoreThreadTimeOut(true);
@@ -35,14 +36,24 @@ final class CatalogSearch {
         ExecutorCompletionService<Hits> completed = new ExecutorCompletionService<>(POOL);
         Set<Future<Hits>> pending = new HashSet<>();
         List<Hits> results = new ArrayList<>();
-        long deadline = SystemClock.elapsedRealtime() + 14000;
+        long deadline = SystemClock.elapsedRealtime() + 10000;
         int next = 0;
         Exception lastError = null;
         try {
             while (next < candidates.size() || !pending.isEmpty()) {
                 while (pending.size() < WORKERS && next < candidates.size()) {
                     Site site = candidates.get(next++);
-                    pending.add(completed.submit(() -> new Hits(site, GuanyingCatalog.checked(search.read(site)))));
+                    pending.add(completed.submit(() -> {
+                        long startAt = SystemClock.elapsedRealtime();
+                        try {
+                            Result res = GuanyingCatalog.checked(search.read(site));
+                            SiteHealthStore.recordSearch(site, true, res.getList().size(), SystemClock.elapsedRealtime() - startAt, "");
+                            return new Hits(site, res);
+                        } catch (Exception err) {
+                            SiteHealthStore.recordSearch(site, false, 0, SystemClock.elapsedRealtime() - startAt, err.getMessage());
+                            throw err;
+                        }
+                    }));
                 }
                 long time = deadline - SystemClock.elapsedRealtime();
                 if (time <= 0) break;
@@ -52,8 +63,8 @@ final class CatalogSearch {
                 try {
                     Hits hit = future.get();
                     results.add(hit);
-                    // Give the other concurrent sites a chance to contribute before showing the first page.
-                    if (!hit.result().getList().isEmpty()) deadline = Math.min(deadline, SystemClock.elapsedRealtime() + 2200);
+                    // Short grace window so fast peers join the first page without multi-second stalls.
+                    if (!hit.result().getList().isEmpty()) deadline = Math.min(deadline, SystemClock.elapsedRealtime() + 800);
                 } catch (ExecutionException e) {
                     lastError = new IOException("搜索站点失败", e.getCause());
                 }
@@ -82,6 +93,8 @@ final class CatalogSearch {
             if (site.getType() <= 2 || advertisedDirect) direct.add(site);
             else others.add(site);
         }
+        SiteHealthStore.sortSites(direct);
+        SiteHealthStore.sortSites(others);
         int d = 0, o = 0;
         while (d < direct.size() || o < others.size()) {
             for (int i = 0; i < 2 && d < direct.size(); i++) ordered.add(direct.get(d++));

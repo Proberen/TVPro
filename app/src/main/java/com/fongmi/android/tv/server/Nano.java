@@ -23,21 +23,72 @@ import com.github.catvod.utils.Asset;
 
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import fi.iki.elonen.NanoHTTPD;
 
 public class Nano extends NanoHTTPD {
 
     private static final String INDEX = "index.html";
+    private static final AtomicInteger THREAD_ID = new AtomicInteger(1);
 
     private List<Process> process;
+    private final PooledAsyncRunner pooledRunner;
 
     public Nano(int port) {
         super("127.0.0.1", port);
+        this.pooledRunner = new PooledAsyncRunner();
+        setAsyncRunner(pooledRunner);
         addProcess();
+    }
+
+    @Override
+    public void stop() {
+        super.stop();
+        pooledRunner.shutdown();
+    }
+
+    private static final class PooledAsyncRunner implements AsyncRunner {
+        private final List<ClientHandler> running = Collections.synchronizedList(new ArrayList<>());
+        private final ExecutorService executor = new ThreadPoolExecutor(
+                4, 32, 60L, TimeUnit.SECONDS, new SynchronousQueue<>(),
+                r -> {
+                    Thread t = new Thread(r, "tvpro-nano-" + THREAD_ID.getAndIncrement());
+                    t.setDaemon(true);
+                    return t;
+                },
+                new ThreadPoolExecutor.CallerRunsPolicy()
+        );
+
+        @Override
+        public void closeAll() {
+            for (ClientHandler handler : new ArrayList<>(running)) {
+                handler.close();
+            }
+        }
+
+        @Override
+        public void closed(ClientHandler clientHandler) {
+            running.remove(clientHandler);
+        }
+
+        @Override
+        public void exec(ClientHandler code) {
+            running.add(code);
+            executor.execute(code);
+        }
+
+        void shutdown() {
+            executor.shutdownNow();
+        }
     }
 
     private void addProcess() {

@@ -89,6 +89,17 @@ public class MediaSourceFactory implements MediaSource.Factory {
         return new PriorityTaskDataSource.Factory(recovered, PLAYBACK_PRIORITY_MANAGER, C.PRIORITY_PLAYBACK_PRELOAD, true);
     }
 
+    public static void prewarmAsync() {
+        if (cache != null) return;
+        com.fongmi.android.tv.utils.Task.execute(() -> {
+            try {
+                getCache();
+                ExoUtil.prewarmPlaybackCapability();
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
     static synchronized Cache getCache() {
         if (cache != null) return cache;
         File dir = Path.exoCache();
@@ -242,7 +253,7 @@ public class MediaSourceFactory implements MediaSource.Factory {
             ExtractorsFactory defaults = new DefaultExtractorsFactory()
                     .setTsExtractorFlags(FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS)
                     .setTsExtractorTimestampSearchBytes(
-                            TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 10);
+                            TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 3);
             ExtractorsFactory withApe = new ExtractorsFactory() {
                 @Override
                 public androidx.media3.extractor.Extractor[] createExtractors() {

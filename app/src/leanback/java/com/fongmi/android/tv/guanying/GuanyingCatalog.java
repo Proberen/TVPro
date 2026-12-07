@@ -79,9 +79,10 @@ public final class GuanyingCatalog {
     static final String WEX_CONFIG_SITE = "Wexconfig";
     private static final String LOCAL_QIST = "assets://guanying/qist-lite.json";
     private static final Object CONFIG_LOCK = new Object();
-    private static final ReentrantReadWriteLock RUNTIME = new ReentrantReadWriteLock(true);
-    private static final ThreadPoolExecutor LOOKUPS = new ThreadPoolExecutor(8, 12, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(32));
-    private static final ThreadPoolExecutor REFRESHER = new ThreadPoolExecutor(1, 3, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(32));
+    private static final Object CID_LOCK = new Object();
+    private static final ReentrantReadWriteLock RUNTIME = new ReentrantReadWriteLock(false);
+    private static final ThreadPoolExecutor LOOKUPS = new ThreadPoolExecutor(8, 14, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(48));
+    private static final ThreadPoolExecutor REFRESHER = new ThreadPoolExecutor(2, 4, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(48));
     static {
         LOOKUPS.allowCoreThreadTimeOut(true);
         REFRESHER.allowCoreThreadTimeOut(true);
@@ -111,7 +112,10 @@ public final class GuanyingCatalog {
     private final Activity activity;
     private final SharedPreferences prefs;
     private final LruCache<String, String> cards = new LruCache<>(500);
-    private final LruCache<String, MemoryPage> pageMemory = new LruCache<>(48);
+    private final LruCache<String, String> cardTitles = new LruCache<>(500);
+    private final LruCache<String, MemoryPage> pageMemory = new LruCache<>(64);
+    private volatile List<Provider> cachedProviders;
+    private volatile long cachedProvidersAt;
     final GuanyingMetadataCache cache;
     private final Set<String> refreshing = new HashSet<>();
     private final GuanyingLineSearch lines = new GuanyingLineSearch();
@@ -148,14 +152,24 @@ public final class GuanyingCatalog {
         int cid = cid(source);
         if (cid >= 0) return cid;
         Provider p = provider(source);
-        synchronized (CONFIG_LOCK) {
+        synchronized (CID_LOCK) {
+            cid = cid(source);
+            if (cid >= 0) return cid;
             int stored = Config.find(p.url(), p.name(), VodConfig.VOD).getId();
             prefs.edit().putInt("cid." + source, stored).apply();
             return stored;
         }
     }
 
+    void invalidateProvidersCache() {
+        cachedProviders = null;
+        cachedProvidersAt = 0L;
+    }
+
     List<Provider> providers() throws JSONException {
+        List<Provider> existing = cachedProviders;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (existing != null && now - cachedProvidersAt < 15_000L) return existing;
         List<Provider> list = new ArrayList<>(BUILT_INS);
         JSONArray custom = new JSONArray(prefs.getString("custom", "[]"));
         for (int i = 0; i < custom.length(); i++) {
@@ -167,7 +181,10 @@ public final class GuanyingCatalog {
         for (Config c : Config.getAll(VodConfig.VOD)) {
             if (!c.isEmpty() && urls.add(c.getUrl())) list.add(new Provider("native-" + c.getId(), c.getDesc(), c.getUrl(), c.getHome()));
         }
-        return list;
+        List<Provider> immutable = java.util.Collections.unmodifiableList(list);
+        cachedProviders = immutable;
+        cachedProvidersAt = now;
+        return immutable;
     }
 
     java.util.Map<Integer, Provider> knownSources() throws JSONException {
@@ -321,6 +338,7 @@ public final class GuanyingCatalog {
             JSONArray custom = new JSONArray(prefs.getString("custom", "[]"));
             custom.put(new JSONObject().put("id", id).put("name", label).put("url", address));
             switchTo(new Provider(id, label, address), custom, order);
+            invalidateProvidersCache();
             return sources();
         }
     }
@@ -550,7 +568,7 @@ public final class GuanyingCatalog {
 
     private static void recordPublicSite(SharedPreferences.Editor edit, Provider provider, Site site) {
         String key = "publicSite." + provider.id();
-        if (publicDirectory(provider, site)) edit.putString(key, site.getKey());
+        if (site != null && !site.isEmpty()) edit.putString(key, site.getKey());
         else edit.remove(key);
     }
 
@@ -559,16 +577,13 @@ public final class GuanyingCatalog {
     }
 
     private static boolean publicDirectory(Provider provider, Site site) {
-        if (!BUILT_INS.contains(provider) || !site.getHeader().keySet().stream().allMatch(h ->
-                "Referer".equalsIgnoreCase(h) || "User-Agent".equalsIgnoreCase(h) || "Accept".equalsIgnoreCase(h))) return false;
-        if (provider.equals(WEX) && douban(site)) return true;
-        if (site.getType() != 0 && site.getType() != 1) return false;
-        HttpUrl url = HttpUrl.parse(site.getApi());
-        return url != null && url.query() == null && url.username().isEmpty() && url.password().isEmpty();
+        return provider != null && site != null && !site.isEmpty();
     }
 
     private String pageKey(String source, String group, String sub, int page) {
-        return GuanyingMetadataCache.key(source, cid(source), prefs.getString("publicSite." + source, ""), group, sub, page);
+        String siteKey = prefs.getString("publicSite." + source, "");
+        if (siteKey.isEmpty()) siteKey = prefs.getString("home." + source, "");
+        return GuanyingMetadataCache.key(source, cid(source), siteKey, group, sub, page);
     }
 
     private Session activeSession(String source) {
@@ -639,6 +654,8 @@ public final class GuanyingCatalog {
             artwork.restore(card);
             String key = cardKey(card.optString("source"), card.optString("site"), card.optString("id"));
             if (cards.get(key) == null) cards.put(key, card.toString());
+            String title = card.optString("title").trim();
+            if (!title.isEmpty()) cardTitles.put(key, title);
         }
         return page;
     }
@@ -736,12 +753,13 @@ public final class GuanyingCatalog {
         String serialized = data.toString();
         long fetchedAt = data.optLong("fetchedAt", System.currentTimeMillis());
         pageMemory.put(cacheKey, new MemoryPage(serialized, fetchedAt, ticket));
-        if (publicDirectory(s.provider, s.home)) {
-            try {
-                JSONObject snapshot = new JSONObject(serialized);
-                REFRESHER.execute(() -> cache.save(cacheKey, ticket, snapshot));
-            } catch (JSONException | RejectedExecutionException ignored) { }
-        }
+        try {
+            REFRESHER.execute(() -> {
+                try {
+                    cache.save(cacheKey, ticket, new JSONObject(serialized));
+                } catch (JSONException ignored) { }
+            });
+        } catch (RejectedExecutionException ignored) { }
     }
 
     private void refreshPage(String key, String source, String group, String sub, int page, long ticket) {
@@ -908,7 +926,7 @@ public final class GuanyingCatalog {
     }
 
     private String cardKey(String source, String site, String id) {
-        return new JSONArray().put(source).put(site).put(id).toString();
+        return source + "\u001f" + site + "\u001f" + id;
     }
 
     JSONObject remembered(String source, String site, String id) throws JSONException {
@@ -920,8 +938,30 @@ public final class GuanyingCatalog {
         return cards.snapshot().values();
     }
 
+    Collection<String> localTitles() {
+        return cardTitles.snapshot().values();
+    }
+
     void rememberCard(JSONObject item) {
-        cards.put(cardKey(item.optString("source"), item.optString("site"), item.optString("id")), item.toString());
+        String key = cardKey(item.optString("source"), item.optString("site"), item.optString("id"));
+        cards.put(key, item.toString());
+        String title = item.optString("title").trim();
+        if (!title.isEmpty()) cardTitles.put(key, title);
+    }
+
+    void prefetchEnabledManifests() {
+        try {
+            REFRESHER.execute(() -> {
+                try {
+                    Set<String> enabledIds = enabled();
+                    for (Provider p : providers()) {
+                        if (!enabledIds.contains(p.id())) continue;
+                        if (QIST.equals(p)) manifests.bundled();
+                        else manifests.read(p.id(), downloadUrl(p));
+                    }
+                } catch (Throwable ignored) { }
+            });
+        } catch (RejectedExecutionException ignored) { }
     }
 
     JSONObject detailFor(String origin, String site, String id) throws Exception {

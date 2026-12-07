@@ -120,10 +120,17 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
         updateProgress();
     }
 
+    @Override
+    public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        if (isVisible) updateProgress();
+        else removeCallbacks(runnable);
+    }
+
     private void updateProgress() {
         removeCallbacks(runnable);
         Player progress = getProgressPlayer();
-        if (!attached || progress == null) return;
+        if (!attached || progress == null || !isShown()) return;
         long reportedPosition = Math.max(0, progress.getCurrentPosition());
         long position = stableSeekPosition(reportedPosition);
         long buffered = effectiveBufferedPosition(progress);

@@ -54,9 +54,10 @@
   var nasCacheState = { tasks: [], activeCount: 0, completedCount: 0, timer: 0, sig: '' };
   function createPane(name) {
     var node = document.createElement('div');
-    node.className = 'screen-pane';
+    node.className = name === 'stage' ? 'screen-pane' : 'screen-pane pane-inactive';
     node.setAttribute('data-pane', name);
-    node.hidden = true;
+    if (name === 'stage') node.hidden = true;
+    else node.setAttribute('aria-hidden', 'true');
     screen.appendChild(node);
     return node;
   }
@@ -223,12 +224,20 @@
     img.setAttribute('fetchpriority', eager ? 'high' : 'low');
     img.setAttribute('referrerpolicy', 'no-referrer');
     var index = 0;
+    var handled = false;
+    function notifyLoad() {
+      if (handled || !onload) return;
+      handled = true;
+      onload(img);
+    }
     img.onerror = function () {
+      handled = false;
       if (++index < urls.length) img.src = urls[index];
       else img.remove();
     };
-    if (onload) img.onload = function () { onload(img); };
+    if (onload) img.onload = notifyLoad;
     img.src = urls[0];
+    if (onload && img.complete && img.naturalWidth > 0) notifyLoad();
     return img;
   }
 
@@ -239,10 +248,23 @@
     var wide = d.backdrop || item.backdrop;
     var poster = item.artworkFallback || d.artworkFallback;
     var candidates = [wide, d.artworkHero || item.artworkHero, poster, d.poster, item.poster];
-    var bg = image(frame, candidates, false);
-    if (bg) bg.className = 'ambient-bg';
     var art = image(frame, candidates, true, function (img) {
-      frame.classList.toggle('portrait', img.naturalWidth < 960 || img.naturalWidth < img.naturalHeight * 1.25);
+      var portrait = img.naturalWidth < 960 || img.naturalWidth < img.naturalHeight * 1.25;
+      frame.classList.toggle('portrait', portrait);
+      if (portrait && !frame.querySelector('.ambient-bg')) {
+        var bg = document.createElement('canvas');
+        bg.className = 'ambient-bg';
+        bg.width = 24;
+        bg.height = 14;
+        try {
+          var ctx = bg.getContext('2d');
+          if (ctx) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.drawImage(img, 0, 0, 24, 14);
+          }
+          frame.insertBefore(bg, frame.firstChild);
+        } catch (ignored) {}
+      }
     });
     if (art) art.className = 'hero-art';
     return frame;
@@ -368,6 +390,18 @@
     return node;
   }
 
+  function cardSig(item, zone, wide) {
+    return [
+      zone, wide ? '1' : '0', itemKey(item), nameOf(item),
+      wide ? str(item.backdrop) : '', wide ? str(item.artworkThumb) : '',
+      str(item.artworkFallback), str(item.poster), str(item.remarks),
+      textValue(item.meta), str(item.state), str(item.progress),
+      item.available === false ? '0' : '1', item.folder === true ? '1' : '0',
+      str(item.rank), str(item.label), str(item.siteName), str(item.site),
+      str(item.lastSource), str(item.source)
+    ].join('\u001f');
+  }
+
   function collection(parent, title, items, zone, wide, eager) {
     var section = parent.querySelector('[data-shelf="' + zone + '"]');
     if (!section && !items.length) return;
@@ -381,10 +415,19 @@
     var rail = section.lastChild;
     var existing = new Map();
     Array.prototype.forEach.call(rail.children, function (node) { existing.set(node.getAttribute('data-item'), node); });
+    if (!existing.size && items.length) {
+      var frag = document.createDocumentFragment();
+      items.forEach(function (item, index) {
+        var node = card(frag, item, zone, wide, eager && index < (wide ? 4 : 5));
+        node.cardSignature = cardSig(item, zone, wide);
+      });
+      rail.appendChild(frag);
+      return section;
+    }
     items.forEach(function (item, index) {
       var id = itemKey(item);
       var node = existing.get(id);
-      var signature = JSON.stringify(item);
+      var signature = cardSig(item, zone, wide);
       if (!node || node.cardSignature !== signature) {
         if (node) node.remove();
         node = card(rail, item, zone, wide, eager && index < (wide ? 4 : 5));
@@ -909,6 +952,7 @@
     heroState.timer = setInterval(function () {
       var currentSlides = heroSlides();
       if (view !== tabs.home || modal || document.hidden || heroState.preview || currentSlides.length <= 1) return;
+      if (screen.scrollTop > 120) return;
       var shelvesNode = panes.home.querySelector('.shelves');
       if (shelvesNode && shelvesNode.contains(document.activeElement)) return;
       heroState.index = (heroState.index + 1) % currentSlides.length;
@@ -926,15 +970,17 @@
   }
 
   function renderHeroDots(feature, count, activeIdx) {
-    if (count <= 1) return;
+    if (count <= 1) return null;
     var dots = append(feature, 'div', 'hero-dots');
     dots.setAttribute('aria-hidden', 'true');
     for (var i = 0; i < count; i++) {
       append(dots, 'span', 'hero-dot' + (i === activeIdx ? ' active' : ''));
     }
+    return dots;
   }
 
   function renderResumeHero(slot, display, slideCount, slideIdx, animate) {
+    slot.stdHero = null;
     var sig = heroResume.signature + '|' + slideCount + '|' + slideIdx;
     if (slot.signature === sig) return;
     slot.signature = sig;
@@ -961,8 +1007,12 @@
       if (slideCount > 1) {
         button(actions, 'feature-next', '换一部推荐', 'pill', advanceHeroSlide);
       }
-      renderHeroDots(feature, slideCount, slideIdx);
+      ui.dots = renderHeroDots(feature, slideCount, slideIdx);
       focusIndex = null;
+    } else if (ui.dots) {
+      Array.prototype.forEach.call(ui.dots.children, function (dot, i) {
+        dot.classList.toggle('active', i === slideIdx);
+      });
     }
     var artKey = JSON.stringify(display.artwork);
     if (ui.artKey !== artKey) {
@@ -982,6 +1032,12 @@
     if (hadFocus && !modal && view === tabs.home) {
       moveFocus((oldKey && slot.querySelector('[data-key="' + oldKey + '"]')) || slot.querySelector('[data-key="feature-main"]'));
     }
+  }
+
+  function heroArtKey(item, detail) {
+    var d = detail || {};
+    return [d.backdrop || item.backdrop, d.artworkHero || item.artworkHero,
+      item.artworkFallback || d.artworkFallback, d.poster, item.poster].map(str).join('|');
   }
 
   function renderHome() {
@@ -1019,35 +1075,85 @@
       var oldHeroKey = hadHeroFocus ? document.activeElement.getAttribute('data-key') : '';
       var animate = !!heroSlot.signature && !!item;
       heroSlot.signature = signature;
-      heroSlot.textContent = '';
       if (sources.status !== 'ready' || !sources.active) {
+        heroSlot.stdHero = null;
+        heroSlot.textContent = '';
         unavailableSource(append(heroSlot, 'div', 'hero-empty'));
-      } else if (item) {
-        var hero = append(heroSlot, 'section', 'hero');
-        backdrop(hero, item, d, animate);
-        var feature = append(hero, 'div', 'feature' + (animate ? ' feature-enter' : ''));
-        if (preview) append(feature, 'span', 'hero-preview-tag', '片单预览');
-        append(feature, 'h1', '', nameOf(item));
-        renderMetaPills(append(feature, 'div', 'metadata'), [d && d.meta || item.meta, d && d.remarks || item.remarks]);
-        var syn = textValue(d && d.description || item.description);
-        if (syn) append(feature, 'p', 'synopsis', syn);
-        var actions = row(feature, 'actions');
-        var route = d ? routeIndex(d) : -1;
-        if (route >= 0 && sources.enabled.indexOf(sources.active) >= 0) {
-          var ep = episodeIndex(d, route);
-          actionPlay(actions, 'feature-main', playTitle(d, route, ep), function () {
-            play(item, d, route, ep);
-          });
-          button(actions, 'feature-detail', '影片详情', 'pill', function () { openDetail(item); });
-        } else {
-          button(actions, 'feature-main', '影片详情', 'pill primary', function () { openDetail(item); });
-        }
-        if (slides.length > 1) {
-          button(actions, 'feature-next', '换一部推荐', 'pill', advanceHeroSlide);
-        }
-        if (!preview) renderHeroDots(feature, slides.length, slideIdx);
         focusIndex = null;
+      } else if (item) {
+        var route = d ? routeIndex(d) : -1;
+        var hasPlay = route >= 0 && sources.enabled.indexOf(sources.active) >= 0;
+        var ep = hasPlay ? episodeIndex(d, route) : 0;
+        var hasNext = slides.length > 1;
+        var std = heroSlot.stdHero;
+        var buttonsChanged = false;
+        if (!std || !heroSlot.contains(std.hero)) {
+          heroSlot.textContent = '';
+          std = heroSlot.stdHero = { art: null, artKey: '', hasPlay: null, hasNext: null, dotsCount: 0, current: null };
+          std.hero = append(heroSlot, 'section', 'hero');
+          std.feature = append(std.hero, 'div', 'feature');
+          std.previewTag = append(std.feature, 'span', 'hero-preview-tag', '片单预览');
+          std.title = append(std.feature, 'h1', '');
+          std.meta = append(std.feature, 'div', 'metadata');
+          std.synopsis = append(std.feature, 'p', 'synopsis');
+          std.actions = row(std.feature, 'actions');
+          std.dots = null;
+          buttonsChanged = true;
+        }
+        std.current = { item: item, d: d, route: route, ep: ep };
+        var nextArtKey = heroArtKey(item, d);
+        if (std.artKey !== nextArtKey) {
+          var nextArt = backdrop(std.hero, item, d, animate);
+          std.hero.insertBefore(nextArt, std.art || std.hero.firstChild);
+          if (std.art) std.art.remove();
+          std.art = nextArt;
+          std.artKey = nextArtKey;
+        }
+        std.previewTag.hidden = !preview;
+        text(std.title, nameOf(item));
+        renderMetaPills(std.meta, [d && d.meta || item.meta, d && d.remarks || item.remarks]);
+        var syn = textValue(d && d.description || item.description);
+        text(std.synopsis, syn);
+        std.synopsis.hidden = !syn;
+        if (std.hasPlay !== hasPlay || std.hasNext !== hasNext) {
+          std.actions.textContent = '';
+          std.playLabelNode = null;
+          if (hasPlay) {
+            std.playLabelNode = actionPlay(std.actions, 'feature-main', playTitle(d, route, ep), function () {
+              var c = std.current;
+              if (c) play(c.item, c.d, c.route, c.ep);
+            }).lastChild;
+            button(std.actions, 'feature-detail', '影片详情', 'pill', function () {
+              if (std.current) openDetail(std.current.item);
+            });
+          } else {
+            button(std.actions, 'feature-main', '影片详情', 'pill primary', function () {
+              if (std.current) openDetail(std.current.item);
+            });
+          }
+          if (hasNext) {
+            button(std.actions, 'feature-next', '换一部推荐', 'pill', advanceHeroSlide);
+          }
+          std.hasPlay = hasPlay;
+          std.hasNext = hasNext;
+          buttonsChanged = true;
+        } else if (hasPlay && std.playLabelNode) {
+          text(std.playLabelNode, playTitle(d, route, ep));
+        }
+        var wantDots = !preview && slides.length > 1 ? slides.length : 0;
+        if (std.dotsCount !== wantDots) {
+          if (std.dots) { std.dots.remove(); std.dots = null; }
+          if (wantDots > 1) std.dots = renderHeroDots(std.feature, wantDots, slideIdx);
+          std.dotsCount = wantDots;
+        } else if (std.dots) {
+          Array.prototype.forEach.call(std.dots.children, function (dot, i) {
+            dot.classList.toggle('active', i === slideIdx);
+          });
+        }
+        if (buttonsChanged) focusIndex = null;
       } else {
+        heroSlot.stdHero = null;
+        heroSlot.textContent = '';
         var empty = append(heroSlot, 'div', 'hero-empty');
         if (home.status === 'loading') stateBlock(empty, '正在载入首页', '', true);
         else {
@@ -1059,7 +1165,7 @@
         }
         focusIndex = null;
       }
-      if (hadHeroFocus && !modal && view === tabs.home) {
+      if (hadHeroFocus && !modal && view === tabs.home && (!heroSlot.contains(document.activeElement) || !document.activeElement)) {
         moveFocus((oldHeroKey && heroSlot.querySelector('[data-key="' + oldHeroKey + '"]')) || heroSlot.querySelector('[data-key="feature-main"]'));
       }
     }
@@ -1134,7 +1240,11 @@
       grid.textContent = '';
       grid.firstKey = first;
     }
-    for (var i = grid.children.length; i < v.items.length; i++) card(grid, v.items[i], v.kind, false, i < (v.kind === 'category' ? 4 : 5));
+    if (grid.children.length < v.items.length) {
+      var frag = document.createDocumentFragment();
+      for (var i = grid.children.length; i < v.items.length; i++) card(frag, v.items[i], v.kind, false, i < (v.kind === 'category' ? 4 : 5));
+      grid.appendChild(frag);
+    }
     var tail = parent.querySelector('.list-tail');
     if (!tail) tail = append(parent, 'div', 'list-tail');
     ariaBusy(grid, v.status === 'loading');
@@ -1252,7 +1362,11 @@
     text(layout.timestamp, state === 'items' ? fetchedLabel(v) : '');
     if (state !== 'items' || state !== panel.state) panel.textContent = '';
     panel.state = state;
-    if (state === 'items') { listContent(panel, v); scheduleCategoryFill(v, panel); return; }
+    if (state === 'items') {
+      listContent(panel, v);
+      if (v.status === 'ready' && v.more && v.items.length < 16) scheduleCategoryFill(v, panel);
+      return;
+    }
     if (state === 'source') { unavailableSource(panel); return; }
     if (state === 'rank') {
       var box = stateBlock(panel, '当前片单没有提供可用的豆瓣榜单', '');
@@ -1569,6 +1683,65 @@
     ]);
   }
 
+  function formatNasTaskMeta(t) {
+    var statParts = [str(t.nasName), '/' + str(t.targetDir)];
+    if (t.segmentsTotal > 0) statParts.push('分片 ' + t.segmentsDone + '/' + t.segmentsTotal);
+    if (t.downloadedText) statParts.push(t.totalText ? (t.downloadedText + ' / ' + t.totalText) : t.downloadedText);
+    if (t.speedText && t.status === 'downloading') statParts.push(t.speedText);
+    if (t.status === 'downloading' || t.status === 'paused' || t.status === 'completed') statParts.push(str(t.progressPct) + '%');
+    return statParts.filter(Boolean).join(' · ');
+  }
+
+  function patchNasTasksInPlace(v) {
+    var pane = panes.nas;
+    var tasks = nasCacheState.tasks;
+    if (v.nasMode === 'tasks') {
+      var cards = pane.querySelectorAll('.nas-task-card[data-task-id]');
+      if (!tasks.length || cards.length !== tasks.length) return false;
+      for (var i = 0; i < tasks.length; i++) {
+        var t = tasks[i];
+        var box = cards[i];
+        if (box.getAttribute('data-task-id') !== str(t.id) ||
+            box.getAttribute('data-task-status') !== str(t.status) ||
+            box.getAttribute('data-task-error') !== str(t.error)) return false;
+      }
+      var hasClear = !!pane.querySelector('[data-key="nas-tasks-clear"]');
+      if (hasClear !== (nasCacheState.completedCount > 0)) return false;
+      for (var j = 0; j < tasks.length; j++) {
+        var task = tasks[j];
+        var metaEl = cards[j].querySelector('.nas-task-meta');
+        if (metaEl) text(metaEl, formatNasTaskMeta(task));
+        var fillEl = cards[j].querySelector('.nas-task-fill');
+        if (fillEl) {
+          var ratio = Math.max(0, Math.min(1, (Number(task.progressPct) || 0) / 100));
+          fillEl.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
+        }
+      }
+      return true;
+    }
+    if (v.nasMode === 'hub') {
+      var btn = pane.querySelector('[data-key="nas-tasks-btn"]');
+      if (btn) {
+        text(btn, nasCacheState.activeCount > 0
+          ? ('缓存任务 · ' + nasCacheState.activeCount + ' 进行中')
+          : (tasks.length ? ('缓存任务 (' + tasks.length + ')') : '缓存任务'));
+      }
+      var liveEl = pane.querySelector('.nas-live-text');
+      if (nasCacheState.activeCount > 0 && liveEl) {
+        var running = tasks.find(function (t) { return t.status === 'downloading' || t.status === 'resolving'; }) || tasks[0];
+        if (running) {
+          var liveText = str(running.title) + (running.episodeName && running.episodeName !== running.title ? ' · ' + running.episodeName : '')
+            + ' · ' + (running.segmentsTotal > 0 ? ('分片 ' + running.segmentsDone + '/' + running.segmentsTotal) : (running.progressPct + '%'))
+            + (running.speedText ? (' · ' + running.speedText) : '');
+          text(liveEl, liveText);
+          return true;
+        }
+      }
+      return nasCacheState.activeCount === 0 && !liveEl;
+    }
+    return false;
+  }
+
   function readNasCacheTasks(v, silent) {
     if (v) v.nasTasksLoaded = true;
     request('nasCacheList', {}, function (data, error) {
@@ -1581,8 +1754,10 @@
       nasCacheState.completedCount = Number(data.completedCount) || 0;
       if (view === tabs.nas) {
         if (changed && (!silent || tabs.nas.nasMode === 'tasks' || tabs.nas.nasMode === 'hub')) {
-          var activeKey = document.activeElement && document.activeElement.getAttribute('data-key');
-          show(activeKey || '');
+          if (!silent || !patchNasTasksInPlace(tabs.nas)) {
+            var activeKey = document.activeElement && document.activeElement.getAttribute('data-key');
+            show(activeKey || '');
+          }
         }
         stopNasCachePoll();
         if (nasCacheState.activeCount > 0 || tabs.nas.nasMode === 'tasks') {
@@ -1800,7 +1975,7 @@
     });
   }
 
-  function browseNas(v, nasId, path) {
+  function browseNas(v, nasId, path, forceRefresh) {
     initNasState(v);
     var ticket = v.nasBrowseTicket = (v.nasBrowseTicket || 0) + 1;
     v.nasMode = 'browse';
@@ -1809,7 +1984,7 @@
     v.browseStatus = 'loading';
     v.browseError = '';
     if (view === v) show();
-    request('nasBrowse', { id: nasId, path: v.browsePath }, function (data, error) {
+    request('nasBrowse', { id: nasId, path: v.browsePath, refresh: !!forceRefresh }, function (data, error) {
       if (ticket !== v.nasBrowseTicket) return;
       if (error) {
         v.browseStatus = 'error';
@@ -1980,6 +2155,9 @@
       var listWrap = append(body, 'div', 'nas-task-list');
       tasks.forEach(function (t, idx) {
         var cardBox = append(listWrap, 'div', 'nas-task-card is-' + str(t.status));
+        cardBox.setAttribute('data-task-id', str(t.id));
+        cardBox.setAttribute('data-task-status', str(t.status));
+        cardBox.setAttribute('data-task-error', str(t.error));
         var topRow = append(cardBox, 'div', 'nas-task-top');
         var titleWrap = append(topRow, 'div', 'nas-task-title-wrap');
         var label = str(t.title) + (t.episodeName && t.episodeName !== t.title ? ' · ' + str(t.episodeName) : '');
@@ -1990,20 +2168,7 @@
         var stClass = t.status === 'completed' || t.status === 'downloading' ? 'nas-pill ugreen' : (t.status === 'failed' ? 'nas-pill is-err' : 'nas-pill');
         append(pills, 'span', stClass, statusLabels[t.status] || str(t.status));
 
-        var statParts = [str(t.nasName), '/' + str(t.targetDir)];
-        if (t.segmentsTotal > 0) {
-          statParts.push('分片 ' + t.segmentsDone + '/' + t.segmentsTotal);
-        }
-        if (t.downloadedText) {
-          statParts.push(t.totalText ? (t.downloadedText + ' / ' + t.totalText) : t.downloadedText);
-        }
-        if (t.speedText && t.status === 'downloading') {
-          statParts.push(t.speedText);
-        }
-        if (t.status === 'downloading' || t.status === 'paused' || t.status === 'completed') {
-          statParts.push(str(t.progressPct) + '%');
-        }
-        append(cardBox, 'p', 'nas-task-meta single-line', statParts.filter(Boolean).join(' · '));
+        append(cardBox, 'p', 'nas-task-meta single-line', formatNasTaskMeta(t));
 
         var track = append(cardBox, 'div', 'nas-task-progress');
         var fill = append(track, 'b', 'nas-task-fill');
@@ -2055,7 +2220,7 @@
         });
       }
       button(bActions, 'nas-refresh', '刷新目录', 'pill chip', function () {
-        browseNas(v, v.activeNasId, v.browsePath || '');
+        browseNas(v, v.activeNasId, v.browsePath || '', true);
       });
       if (activeCfg) {
         button(bActions, 'nas-edit-active', '编辑连接', 'pill chip', function () {
@@ -2082,7 +2247,7 @@
       if (v.browseStatus === 'error') {
         var errBox = stateBlock(body, '无法读取目录', v.browseError || '请检查绿联 NAS 是否在线。');
         var errActs = row(errBox, 'actions');
-        button(errActs, 'nas-retry', '重试', 'pill primary', function () { browseNas(v, v.activeNasId, v.browsePath || ''); });
+        button(errActs, 'nas-retry', '重试', 'pill primary', function () { browseNas(v, v.activeNasId, v.browsePath || '', true); });
         if (activeCfg) button(errActs, 'nas-retry-edit', '修改配置', 'pill', function () { openNasForm(v, activeCfg, 'browse'); });
         return;
       }
@@ -2694,7 +2859,9 @@
     }
     if (v.items.length) {
       var grid = row(body, 'cards grid');
-      v.items.forEach(function (item, i) { card(grid, item, v.section, false, i < 5); });
+      var libFrag = document.createDocumentFragment();
+      v.items.forEach(function (item, i) { card(libFrag, item, v.section, false, i < 5); });
+      grid.appendChild(libFrag);
     }
     if (v.error) {
       var state = stateBlock(body, '暂时无法读取', v.error);
@@ -3518,9 +3685,10 @@
       } else {
         stopEpisodeMarquee(ui);
         ui.epChoices.textContent = '';
+        var epFrag = document.createDocumentFragment();
         pageEps.forEach(function (ep, i) {
           var label = ep.name || ('第 ' + (i + 1 + pageIndex * size) + ' 项');
-          var node = button(ui.epChoices, 'episode:' + str(ep.key), '', 'chip ep-chip', function () {
+          var node = button(epFrag, 'episode:' + str(ep.key), '', 'chip ep-chip', function () {
             v.userSelected = true;
             selectEpisode(v, v.line, node.ep);
             playSelection(v, true);
@@ -3530,6 +3698,7 @@
           node.ep = ep;
           node.epLabel = label;
         });
+        ui.epChoices.appendChild(epFrag);
         focusIndex = null;
       }
     }
@@ -4109,9 +4278,16 @@
   }
 
   function keyed(root) {
-    return Array.prototype.filter.call(root.querySelectorAll('[data-key]'), function (node) {
-      return !node.disabled && !node.closest('[hidden]');
-    });
+    var out = [];
+    if (!root || root.hidden || (root.classList && root.classList.contains('pane-inactive'))) return out;
+    (function walk(parent) {
+      for (var child = parent.firstElementChild; child; child = child.nextElementSibling) {
+        if (child.hidden || (child.classList && child.classList.contains('pane-inactive'))) continue;
+        if (!child.disabled && child.hasAttribute('data-key')) out.push(child);
+        if (child.firstElementChild) walk(child);
+      }
+    })(root);
+    return out;
   }
 
   function byAttr(nodes, attr, value) {
@@ -4213,7 +4389,9 @@
       if (node.scrollTop !== pos[1]) node.scrollTop = pos[1];
     }
     restore(screen);
-    Array.prototype.forEach.call(activePane.querySelectorAll('[data-scroll]'), restore);
+    if (activePane === panes.stage) {
+      Array.prototype.forEach.call(activePane.querySelectorAll('[data-scroll]'), restore);
+    }
   }
 
   function isHomeAnchor(node) {
@@ -4224,42 +4402,44 @@
     if (screen.scrollTop !== 0) screen.scrollTop = 0;
   }
 
-  function ensureVisible(node) {
+  function computeScrollPlan(node) {
     var container = node.closest('[data-scroll]') || screen;
     var rect = node.getBoundingClientRect();
-    if (!rect.width && !rect.height) return;
+    if (!rect.width && !rect.height) return null;
     var axis = container.getAttribute('data-axis');
     var cRect = container.getBoundingClientRect();
+    var xTarget = null, dx = 0, yTarget = null, dy = 0;
     if (axis === 'x') {
       var padX = Math.min(20, Math.max(0, (cRect.width - rect.width) / 2));
-      if (rect.left < cRect.left + padX) {
-        container.scrollLeft -= (cRect.left + padX - rect.left);
-      } else if (rect.right > cRect.right - padX) {
-        container.scrollLeft += (rect.right - (cRect.right - padX));
-      }
+      if (rect.left < cRect.left + padX) dx = -(cRect.left + padX - rect.left);
+      else if (rect.right > cRect.right - padX) dx = rect.right - (cRect.right - padX);
+      if (dx) xTarget = container;
       var parentScroll = container.parentElement && container.parentElement.closest('[data-scroll]');
-      if (!parentScroll) return;
+      if (!parentScroll) return xTarget ? { xTarget: xTarget, dx: dx, yTarget: null, dy: 0 } : null;
       container = parentScroll;
       cRect = container.getBoundingClientRect();
     }
     var padY = Math.min(20, Math.max(0, (cRect.height - rect.height) / 2));
-    if (rect.top < cRect.top + padY) {
-      container.scrollTop -= (cRect.top + padY - rect.top);
-    } else if (rect.bottom > cRect.bottom - padY) {
-      container.scrollTop += (rect.bottom - (cRect.bottom - padY));
-    }
+    if (rect.top < cRect.top + padY) dy = -(cRect.top + padY - rect.top);
+    else if (rect.bottom > cRect.bottom - padY) dy = rect.bottom - (cRect.bottom - padY);
+    if (dy) yTarget = container;
+    return (xTarget || yTarget) ? { xTarget: xTarget, dx: dx, yTarget: yTarget, dy: dy } : null;
   }
 
   function moveFocus(node, restorePosition) {
     if (!node) return;
     var changed = document.activeElement !== node;
+    var homeAnchor = isHomeAnchor(node);
+    var scrollPlan = (!homeAnchor && !restorePosition && !topbar.contains(node))
+      ? computeScrollPlan(node) : null;
     if (changed) {
       try { node.focus({ preventScroll: true }); } catch (e) { node.focus(); }
     }
-    if (isHomeAnchor(node)) {
+    if (homeAnchor) {
       if (!changed) homeTop();
-    } else if (!restorePosition && !topbar.contains(node)) {
-      ensureVisible(node);
+    } else if (scrollPlan) {
+      if (scrollPlan.xTarget) scrollPlan.xTarget.scrollLeft += scrollPlan.dx;
+      if (scrollPlan.yTarget) scrollPlan.yTarget.scrollTop += scrollPlan.dy;
     }
   }
 
@@ -4306,7 +4486,16 @@
     var activePane = paneFor(v);
     var stable = same && ['detail', 'settings'].indexOf(v.kind) >= 0;
     Object.keys(panes).forEach(function (name) {
-      panes[name].hidden = panes[name] !== activePane;
+      var p = panes[name];
+      var isActive = p === activePane;
+      if (name === 'stage') {
+        p.hidden = !isActive;
+      } else {
+        p.hidden = false;
+        p.classList.toggle('pane-inactive', !isActive);
+        if (isActive) p.removeAttribute('aria-hidden');
+        else p.setAttribute('aria-hidden', 'true');
+      }
     });
     if (activePane === panes.stage) {
       if (!stable) panes.stage.textContent = '';
@@ -4339,7 +4528,7 @@
       ((v.kind === 'home' && keyed(activePane).length > 0) ||
        (v.kind === 'category' && ((v.group && !!focusKeyNode('group:' + str(v.group.id))) ||
          !!focusKeyNode('retry-home') || !!focusKeyNode('retry-sources') || !!focusKeyNode('choose-source'))));
-    if (!modal && (preferred || !same || recoverFallback || !surface.contains(oldFocus) || oldFocus.closest('[hidden]'))) {
+    if (!modal && (preferred || !same || recoverFallback || !surface.contains(oldFocus) || oldFocus.closest('[hidden], .pane-inactive'))) {
       restoreFocus(v, preferred, !preferred && !recoverFallback);
     }
     if (!same && !topLevelTabs[v.kind]) window.TVProUI.reveal(screen);
@@ -4860,11 +5049,11 @@
           if (heroState.previewTimer) clearTimeout(heroState.previewTimer);
           var targetItem = shelfCard.itemData;
           heroState.previewTimer = setTimeout(function () {
-            if (view !== tabs.home || modal) return;
+            if (view !== tabs.home || modal || screen.scrollTop > 220) return;
             if (heroState.preview && itemKey(heroState.preview) === itemKey(targetItem)) return;
             heroState.preview = targetItem;
             renderHome();
-          }, 140);
+          }, 260);
         } else if (event.target.closest && event.target.closest('.home-hero')) {
           if (heroState.previewTimer) { clearTimeout(heroState.previewTimer); heroState.previewTimer = 0; }
           syncHeroTimer();

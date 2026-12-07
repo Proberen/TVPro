@@ -49,10 +49,10 @@ final class DetailDiscovery {
     private static final Pattern VERIFIED_HEIGHT = Pattern.compile("(\\d{3,5})\\s*p\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern VERIFIED_4K = Pattern.compile("4k", Pattern.CASE_INSENSITIVE);
     private final GuanyingCatalog catalog;
-    private final ThreadPoolExecutor manifests = pool(3, 64), firstHttp = pool(2, 64), http = pool(3, 512), plugins = pool(4, 256);
+    private final ThreadPoolExecutor manifests = pool(4, 64), firstHttp = pool(4, 64), http = pool(8, 512), plugins = pool(6, 256);
     private final ScheduledThreadPoolExecutor timers = new ScheduledThreadPoolExecutor(1);
     private record Cached(long at, List<Row> rows) {}
-    private final LruCache<String, Cached> cache = new LruCache<>(3);
+    private final LruCache<String, Cached> cache = new LruCache<>(8);
     private Query active, drawer;
     private Runnable onDrawerChanged;
     private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -103,6 +103,7 @@ final class DetailDiscovery {
         volatile String wireJson;
         final Map<String, Episode> episodes = new LinkedHashMap<>();
         final Set<String> folders = new HashSet<>();
+        volatile Result detailResult;
         WorkMatcher.Work evidence;
         DirectPlayback direct;
         int version;
@@ -276,7 +277,7 @@ final class DetailDiscovery {
 
     private void plan(Job job, SourceManifest.Source source, GuanyingCatalog.Session owner) throws JSONException {
         List<Site> sites = new ArrayList<>(source.sites());
-        if (owner != null) SiteHealthStore.sortSites(sites);
+        SiteHealthStore.sortSites(sites);
         sites.sort(Comparator.comparingInt(s -> priority(s, job.query.card.optString("site"), job.target.source.defaultHome())));
         Set<String> keys = new HashSet<>();
         boolean firstDirect = true;
@@ -347,7 +348,15 @@ final class DetailDiscovery {
         Query q = job.query;
         Target t = job.target;
         String term = Trans.t2s(q.card.optString("title"));
-        Result result = GuanyingCatalog.checked(read(t, (reader, site) -> reader.search(site, term, "1")));
+        long startAt = SystemClock.elapsedRealtime();
+        Result result;
+        try {
+            result = GuanyingCatalog.checked(read(t, (reader, site) -> reader.search(site, term, "1")));
+            SiteHealthStore.recordSearch(t.site, true, result.getList().size(), SystemClock.elapsedRealtime() - startAt, "");
+        } catch (Exception err) {
+            SiteHealthStore.recordSearch(t.site, false, 0, SystemClock.elapsedRealtime() - startAt, err.getMessage());
+            throw err;
+        }
         List<Vod> possible = new ArrayList<>();
         for (Vod vod : result.getList()) {
             if (requiresLogin(vod.getName()) || (match(q, vod) != WorkMatcher.Match.DIFFERENT && requiresLogin(vod.getRemarks())))
@@ -358,6 +367,7 @@ final class DetailDiscovery {
         long indistinct = possible.stream().filter(v -> match(q, v) == WorkMatcher.Match.EXACT).count();
         Set<String> rawIds = new HashSet<>();
         int count = 0;
+        int directResolved = 0;
         for (Vod hit : possible) {
             if (!alive(job) || !rawIds.add(hit.getId())) continue;
             WorkMatcher.Match match = match(q, hit);
@@ -375,8 +385,15 @@ final class DetailDiscovery {
                 row.folders.add(hit.getId());
                 row.json.put("folderId", hit.getId());
                 publish(job, row);
-            } else {
+            } else if (directResolved == 0) {
+                directResolved++;
                 resolve(job, t, hit.getId(), false, hit);
+            } else if (directResolved < 3) {
+                directResolved++;
+                Vod hitCopy = hit;
+                String hitId = hit.getId();
+                ThreadPoolExecutor resolvePool = t.site.getType() == 3 ? plugins : http;
+                schedule(job, t, "resolve-" + hitId, resolvePool, child -> resolve(child, t, hitId, false, hitCopy));
             }
             if (++count >= 5) break;
         }
@@ -392,7 +409,15 @@ final class DetailDiscovery {
 
     private void resolve(Job job, Target t, String id, boolean trustedBinding, Vod hit) throws Exception {
         if (!alive(job)) return;
-        Result result = GuanyingCatalog.checked(read(t, (reader, site) -> reader.detail(site, id)));
+        long startAt = SystemClock.elapsedRealtime();
+        Result result;
+        try {
+            result = GuanyingCatalog.checked(read(t, (reader, site) -> reader.detail(site, id)));
+            SiteHealthStore.recordDetail(t.siteKey(), true, SystemClock.elapsedRealtime() - startAt, "");
+        } catch (Exception err) {
+            SiteHealthStore.recordDetail(t.siteKey(), false, SystemClock.elapsedRealtime() - startAt, err.getMessage());
+            throw err;
+        }
         for (Vod vod : result.getList()) {
             if (requiresLogin(vod.getName()) || requiresLogin(vod.getRemarks())) throw new IOException("请先登录或授权网盘");
             if (!vod.getId().isEmpty() && !id.equals(vod.getId())) continue;
@@ -436,6 +461,7 @@ final class DetailDiscovery {
                             .put("name", flag.getShow() + " · 需原站解析").put("note", "切入该站点后可继续选集");
                 }
                 if (row.evidence != null) row.json.put("year", row.evidence.year()).put("kind", row.evidence.kind());
+                row.detailResult = result;
                 String quality = PlaybackQuality.read(catalog.cid(t.source.id()), t.siteKey(), id, flag.getFlag());
                 if (!quality.isEmpty()) row.json.put("verifiedQuality", quality);
                 publish(job, row);
@@ -819,7 +845,7 @@ final class DetailDiscovery {
             GuanyingCatalog.Session owner = catalog.openSiteForPlay(source, t.siteKey());
             suspendOtherProviders(q, source);
             require(q.id);
-            result = library.playBound(q.card, owner, row.vodId, t.siteKey(), row.flag, key, episode, GuanyingLibrary.nextName(key, row.episodes));
+            result = library.playBound(q.card, owner, row.vodId, t.siteKey(), row.flag, key, episode, GuanyingLibrary.nextName(key, row.episodes), row.detailResult);
         }
         synchronized (this) {
             q.played = row;

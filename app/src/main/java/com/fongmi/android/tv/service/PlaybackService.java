@@ -116,6 +116,23 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
         primeWhenCatalogIdle();
     }
 
+    /** Proactively warm SimpleCache, MediaCodecList, and ExoPlayer PlaybackService when entering detail. */
+    public static void warmForCatalog(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        com.fongmi.android.tv.player.exo.MediaSourceFactory.prewarmAsync();
+        if (PlayerSetting.getPlayer() != PlayerSetting.EXO) return;
+        App.post(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            resumedCatalog = new WeakReference<>(activity);
+            if (catalogWindow == null && currentService == null) {
+                CatalogWindow window = new CatalogWindow(activity.getTaskId());
+                catalogWindow = window;
+                App.post(window.expire, CATALOG_WINDOW_MS);
+            }
+            primeWhenCatalogIdle();
+        });
+    }
+
     /** Marks only a library playback launch in this task; files and other destinations close the window. */
     public static void catalogLaunchingPlayer(Activity activity) {
         CatalogWindow window = catalogWindow;

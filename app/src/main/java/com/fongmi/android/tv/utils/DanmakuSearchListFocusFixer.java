@@ -29,11 +29,12 @@ import java.util.WeakHashMap;
 public final class DanmakuSearchListFocusFixer {
 
     private static final String SEARCH_TEXT = "\u5f39\u5e55\u641c\u7d22";
-    private static final long INTERVAL_MS = 400;
+    private static final long ACTIVE_INTERVAL_MS = 600;
+    private static final long IDLE_INTERVAL_MS = 3000;
     private static final Handler HANDLER = new Handler(Looper.getMainLooper());
     private static final Set<ListView> TUNED_LISTS = Collections.newSetFromMap(new WeakHashMap<>());
     private static final Set<View> STYLED_ROWS = Collections.newSetFromMap(new WeakHashMap<>());
-    private static boolean started;
+    private static volatile boolean started;
 
     private DanmakuSearchListFocusFixer() {
     }
@@ -41,24 +42,30 @@ public final class DanmakuSearchListFocusFixer {
     public static void start() {
         if (started || !Util.isLeanback()) return;
         started = true;
-        HANDLER.post(PULSE);
+        HANDLER.postDelayed(PULSE, IDLE_INTERVAL_MS);
     }
 
     private static final Runnable PULSE = new Runnable() {
         @Override
         public void run() {
-            scan();
-            HANDLER.postDelayed(this, INTERVAL_MS);
+            boolean videoActive = scan();
+            HANDLER.postDelayed(this, videoActive ? ACTIVE_INTERVAL_MS : IDLE_INTERVAL_MS);
         }
     };
 
-    private static void scan() {
+    private static boolean scan() {
         Activity activity = App.activity();
-        if (activity == null) return;
-        for (View root : getRootViews()) {
+        if (activity == null) return false;
+        String simpleName = activity.getClass().getSimpleName();
+        if (!"VideoActivity".equals(simpleName)) return false;
+        List<View> roots = getRootViews();
+        if (roots.size() <= 1) return true;
+        for (int i = 1; i < roots.size(); i++) {
+            View root = roots.get(i);
             if (root == null || root.getWindowToken() == null || !containsSearchButton(root)) continue;
             tuneListViews(root);
         }
+        return true;
     }
 
     private static List<View> getRootViews() {

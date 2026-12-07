@@ -23,6 +23,7 @@ import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.DanmakuSearchListFocusFixer;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PreviousProcessExitLogger;
+import com.fongmi.android.tv.utils.Task;
 import com.fongmi.hook.Hook;
 import com.github.catvod.crawler.DebugLogStore;
 import com.github.catvod.Init;
@@ -107,11 +108,11 @@ public class App extends Application implements Application.ActivityLifecycleCal
         ProxySetting.apply();
         DanmakuSearchListFocusFixer.start();
         registerActivityLifecycleCallbacks(this);
-        post(() -> {
+        post(() -> Task.execute(() -> {
             Server.get().start();
             PlaybackRemoteSyncer.start();
             RemoteAgent.get().start();
-        }, 1200);
+        }), 300);
     }
 
     @Override

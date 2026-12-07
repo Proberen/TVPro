@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 /** Persistent local configuration store for UGREEN NAS (UGOS Pro / UGOS) connections. */
@@ -138,31 +139,66 @@ public final class UgreenNasStore {
     private UgreenNasStore() {
     }
 
+    private static volatile List<NasConfig> cachedConfigs;
+    private static volatile Map<String, NasConfig> cachedConfigById;
+    private static volatile Map<String, long[]> cachedProgress;
+
     private static SharedPreferences prefs() {
         return App.get().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
     }
 
-    public static synchronized List<NasConfig> list() {
-        List<NasConfig> out = new ArrayList<>();
-        try {
-            JSONArray array = new JSONArray(prefs().getString(KEY_CONFIGS, "[]"));
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject obj = array.optJSONObject(i);
-                if (obj != null && !TextUtils.isEmpty(obj.optString("host"))) {
-                    out.add(NasConfig.fromStorageJson(obj));
+    private static void ensureConfigsLoaded() {
+        if (cachedConfigs != null && cachedConfigById != null) return;
+        synchronized (UgreenNasStore.class) {
+            if (cachedConfigs != null && cachedConfigById != null) return;
+            List<NasConfig> out = new ArrayList<>();
+            Map<String, NasConfig> byId = new java.util.concurrent.ConcurrentHashMap<>();
+            try {
+                JSONArray array = new JSONArray(prefs().getString(KEY_CONFIGS, "[]"));
+                for (int i = 0; i < array.length(); i++) {
+                    JSONObject obj = array.optJSONObject(i);
+                    if (obj != null && !TextUtils.isEmpty(obj.optString("host"))) {
+                        NasConfig cfg = NasConfig.fromStorageJson(obj);
+                        out.add(cfg);
+                        byId.put(cfg.id, cfg);
+                    }
                 }
+            } catch (JSONException ignored) {
             }
-        } catch (JSONException ignored) {
+            cachedConfigs = java.util.Collections.unmodifiableList(out);
+            cachedConfigById = byId;
         }
-        return out;
     }
 
-    public static synchronized NasConfig get(String id) {
-        if (TextUtils.isEmpty(id)) return null;
-        for (NasConfig cfg : list()) {
-            if (id.equals(cfg.id)) return cfg;
+    private static void ensureProgressLoaded() {
+        if (cachedProgress != null) return;
+        synchronized (UgreenNasStore.class) {
+            if (cachedProgress != null) return;
+            Map<String, long[]> map = new java.util.concurrent.ConcurrentHashMap<>();
+            try {
+                JSONObject all = new JSONObject(prefs().getString(KEY_PROGRESS, "{}"));
+                for (Iterator<String> it = all.keys(); it.hasNext(); ) {
+                    String k = it.next();
+                    JSONObject entry = all.optJSONObject(k);
+                    if (entry != null) {
+                        map.put(k, new long[]{entry.optLong("pos", 0L), entry.optLong("dur", 0L), entry.optLong("ts", 0L)});
+                    }
+                }
+            } catch (JSONException ignored) {
+            }
+            cachedProgress = map;
         }
-        return null;
+    }
+
+    public static List<NasConfig> list() {
+        ensureConfigsLoaded();
+        return new ArrayList<>(cachedConfigs);
+    }
+
+    public static NasConfig get(String id) {
+        if (TextUtils.isEmpty(id)) return null;
+        ensureConfigsLoaded();
+        return cachedConfigById.get(id);
     }
 
     public static synchronized NasConfig save(NasConfig incoming) throws JSONException {
@@ -197,6 +233,8 @@ public final class UgreenNasStore {
         }
         if (!replaced) items.add(0, saved);
         persist(items);
+        cachedConfigs = null;
+        cachedConfigById = null;
         return saved;
     }
 
@@ -206,6 +244,8 @@ public final class UgreenNasStore {
         boolean removed = items.removeIf(item -> id.equals(item.id));
         if (removed) {
             persist(items);
+            cachedConfigs = null;
+            cachedConfigById = null;
             if (id.equals(prefs().getString(KEY_DEFAULT_CACHE_NAS, ""))) {
                 prefs().edit().remove(KEY_DEFAULT_CACHE_NAS).apply();
             }
@@ -245,36 +285,46 @@ public final class UgreenNasStore {
 
     public static synchronized void saveProgress(String nasId, String relPath, long positionMs, long durationMs) {
         if (TextUtils.isEmpty(nasId) || TextUtils.isEmpty(relPath)) return;
+        ensureProgressLoaded();
         String key = nasId + "|" + normalizeBasePath(relPath);
+        boolean nearEnd = durationMs > 0 && positionMs >= 0 && (durationMs - positionMs) <= Math.min(20000L, Math.max(5000L, durationMs / 20));
+        if (positionMs < 3000L || nearEnd) {
+            cachedProgress.remove(key);
+        } else {
+            cachedProgress.put(key, new long[]{positionMs, Math.max(0L, durationMs), System.currentTimeMillis()});
+            if (cachedProgress.size() > MAX_PROGRESS_ITEMS) {
+                String oldestKey = null;
+                long oldestTs = Long.MAX_VALUE;
+                for (Map.Entry<String, long[]> e : cachedProgress.entrySet()) {
+                    long ts = e.getValue().length >= 3 ? e.getValue()[2] : 0L;
+                    if (ts < oldestTs) {
+                        oldestTs = ts;
+                        oldestKey = e.getKey();
+                    }
+                }
+                if (oldestKey != null) cachedProgress.remove(oldestKey);
+            }
+        }
         try {
-            JSONObject all = new JSONObject(prefs().getString(KEY_PROGRESS, "{}"));
-            boolean nearEnd = durationMs > 0 && positionMs >= 0 && (durationMs - positionMs) <= Math.min(20000L, Math.max(5000L, durationMs / 20));
-            if (positionMs < 3000L || nearEnd) {
-                all.remove(key);
-            } else {
-                all.put(key, new JSONObject()
-                        .put("pos", positionMs)
-                        .put("dur", Math.max(0L, durationMs))
-                        .put("ts", System.currentTimeMillis()));
-                trimProgress(all);
+            JSONObject all = new JSONObject();
+            for (Map.Entry<String, long[]> e : cachedProgress.entrySet()) {
+                long[] v = e.getValue();
+                all.put(e.getKey(), new JSONObject()
+                        .put("pos", v[0])
+                        .put("dur", v[1])
+                        .put("ts", v.length >= 3 ? v[2] : System.currentTimeMillis()));
             }
             prefs().edit().putString(KEY_PROGRESS, all.toString()).apply();
         } catch (JSONException ignored) {
         }
     }
 
-    public static synchronized long[] getProgress(String nasId, String relPath) {
+    public static long[] getProgress(String nasId, String relPath) {
         if (TextUtils.isEmpty(nasId) || TextUtils.isEmpty(relPath)) return new long[]{0L, 0L};
+        ensureProgressLoaded();
         String key = nasId + "|" + normalizeBasePath(relPath);
-        try {
-            JSONObject all = new JSONObject(prefs().getString(KEY_PROGRESS, "{}"));
-            JSONObject entry = all.optJSONObject(key);
-            if (entry != null) {
-                return new long[]{entry.optLong("pos", 0L), entry.optLong("dur", 0L)};
-            }
-        } catch (JSONException ignored) {
-        }
-        return new long[]{0L, 0L};
+        long[] entry = cachedProgress.get(key);
+        return entry != null ? new long[]{entry[0], entry[1]} : new long[]{0L, 0L};
     }
 
     private static void trimProgress(JSONObject all) {

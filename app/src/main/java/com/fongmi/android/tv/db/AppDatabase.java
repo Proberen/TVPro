@@ -2,9 +2,11 @@ package com.fongmi.android.tv.db;
 
 import android.content.Context;
 
+import androidx.annotation.NonNull;
 import androidx.room.Database;
 import androidx.room.Room;
 import androidx.room.RoomDatabase;
+import androidx.sqlite.db.SupportSQLiteDatabase;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.bean.Config;
@@ -109,6 +111,18 @@ public abstract class AppDatabase extends RoomDatabase {
                 .addMigrations(Migrations.MIGRATION_34_35)
                 .addMigrations(Migrations.MIGRATION_35_36)
                 .addMigrations(Migrations.MIGRATION_36_37)
+                .addCallback(new RoomDatabase.Callback() {
+                    @Override
+                    public void onOpen(@NonNull SupportSQLiteDatabase db) {
+                        super.onOpen(db);
+                        try {
+                            db.execSQL("CREATE INDEX IF NOT EXISTS index_History_createTime ON History (createTime DESC)");
+                            db.execSQL("CREATE INDEX IF NOT EXISTS index_History_cid_createTime ON History (cid, createTime DESC)");
+                            db.execSQL("CREATE INDEX IF NOT EXISTS index_History_cid_vodName ON History (cid, vodName)");
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                })
                 .fallbackToDestructiveMigration(true)
                 .allowMainThreadQueries().build();
     }

@@ -254,9 +254,14 @@ public final class GuanyingLibrary {
 
     JSONObject playBound(JSONObject origin, GuanyingCatalog.Session owner, String id, String site,
                          String flag, String selectedKey, Episode ep, String nextName) throws Exception {
+        return playBound(origin, owner, id, site, flag, selectedKey, ep, nextName, null);
+    }
+
+    JSONObject playBound(JSONObject origin, GuanyingCatalog.Session owner, String id, String site,
+                         String flag, String selectedKey, Episode ep, String nextName, Result checkedDetail) throws Exception {
         String source = owner.provider.id();
         return launchBound(origin, owner, source, catalog.cid(source), id, site, flag, selectedKey, ep, nextName,
-                null, null, null, null);
+                null, null, null, checkedDetail);
     }
 
     JSONObject playDirect(JSONObject origin, String source, int cid, String id, String site, String flag,
@@ -608,7 +613,7 @@ public final class GuanyingLibrary {
                 .put("episodeLabel", "").put("progress", 0).put("next", false);
         String sql = "SELECT cid, [key], position, duration, createTime, vodName, vodFlag, vodRemarks, episodeUrl, vodPic "
                 + "FROM History WHERE position > 0 AND duration > 0 AND createTime > 0 AND vodName != '' "
-                + "AND vodFlag != '' AND vodRemarks != '' AND instr([key], ?) != 1 ORDER BY createTime DESC, [key]";
+                + "AND vodFlag != '' AND vodRemarks != '' AND instr([key], ?) != 1 ORDER BY createTime DESC, [key] LIMIT 40";
         AppDatabase db = AppDatabase.get();
         try (Cursor recent = db.query(sql, new Object[]{SiteApi.PUSH + AppDatabase.SYMBOL})) {
             if (!recent.moveToFirst()) return result;

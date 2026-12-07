@@ -33,6 +33,10 @@ public class Server {
         return nano != null;
     }
 
+    public int getPort() {
+        return Proxy.getPort();
+    }
+
     public String getAddress() {
         return getAddress(false);
     }
@@ -64,7 +68,7 @@ public class Server {
         for (int i = 9978; i < 9999; i++) {
             try {
                 nano = new Nano(i);
-                nano.start(500);
+                nano.start(15_000);
                 Proxy.set(i);
                 if (routeRegistration != null) routeRegistration.close();
                 routeRegistration = PlaybackRouteRegistry.registerAppService(i, PlaybackRouteRegistry.AppOwner.MAIN_SERVER);

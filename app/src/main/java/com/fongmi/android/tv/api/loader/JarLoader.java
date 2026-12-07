@@ -102,18 +102,6 @@ public class JarLoader {
             Class<?> environment = loader.loadClass("com.github.catvod.parser.merge.j0.c");
             environment.getConstructor(okhttp3.OkHttpClient.class).newInstance(client);
             SpiderDebug.log("jar-loader", "network client injected key=%s", key);
-            try {
-                Class<?> provider = loader.loadClass("com.github.catvod.parser.merge.P1.P");
-                Object fetcher = provider.getMethod("b").invoke(null);
-                Object response = clz.getMethod("a", String.class).invoke(fetcher, "https://www.youtube.com/iframe_api");
-                String body = (String) response.getClass().getMethod("a").invoke(response);
-                SpiderDebug.log("youtube-iframe", "probe success chars=%s", body == null ? -1 : body.length());
-            } catch (Throwable e) {
-                Throwable cause = e;
-                while (cause.getCause() != null) cause = cause.getCause();
-                SpiderDebug.log("youtube-iframe", "probe failed error=%s", cause.getClass().getName() + ":" + cause.getMessage());
-                SpiderDebug.log("youtube-iframe", cause);
-            }
         } catch (ClassNotFoundException | NoSuchMethodException ignored) {
             // Optional compatibility hook used only by jars which expose it.
         } catch (Throwable e) {
@@ -166,7 +154,13 @@ public class JarLoader {
             if (loaders.containsKey(key)) return;
             String[] texts = jar.split(";md5;");
             String md5 = texts.length > 1 ? texts[1].trim() : "";
-            if (md5.startsWith("http")) md5 = OkHttp.string(md5).trim();
+            if (md5.startsWith("http")) {
+                try {
+                    md5 = OkHttp.string(md5, 3000L).trim();
+                } catch (Throwable ignored) {
+                    md5 = "";
+                }
+            }
             jar = texts[0];
             SpiderDebug.log("jar-loader", "parse start key=%s source=%s md5=%s", key, source(jar), !md5.isEmpty());
             if (!md5.isEmpty() && Util.equals(jar, md5)) {

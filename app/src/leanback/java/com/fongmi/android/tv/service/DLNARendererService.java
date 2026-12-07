@@ -20,6 +20,7 @@ import com.fongmi.android.tv.dlna.DLNAServiceConfiguration;
 import com.fongmi.android.tv.dlna.RenderState;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.utils.Notify;
+import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.Util;
 
 import org.jupnp.UpnpServiceConfiguration;
@@ -80,8 +81,14 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
         super.onCreate();
         Notification notification = new NotificationCompat.Builder(this, Notify.DEFAULT).setSmallIcon(R.drawable.ic_notification).setContentTitle(getString(R.string.app_name)).setSilent(true).build();
         startForeground(Notify.ID + 1, notification);
-        upnpService.startup();
-        registerLocalDevice();
+        Task.execute(() -> {
+            try {
+                upnpService.startup();
+                registerLocalDevice();
+            } catch (Throwable error) {
+                registeredName.completeExceptionally(error);
+            }
+        });
     }
 
     private void registerLocalDevice() {

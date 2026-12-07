@@ -75,6 +75,7 @@ import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.utils.FileChooser;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PermissionUtil;
+import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.Util;
 import com.fongmi.android.tv.utils.Sniffer;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -96,6 +97,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeoutException;
 import com.fongmi.android.tv.player.PlaybackTrace;
 import java.util.concurrent.RejectedExecutionException;
@@ -118,7 +120,14 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     private static final String CHANGE_LINE = "guanying.changeLine";
     private static final Set<String> MEDIA_SCHEMES = Set.of("content", "file", "smb", "rtmp", "rtsp", "http", "https",
             "ed2k", "magnet", "thunder", "jianpian");
-    private final ExecutorService workers = Executors.newFixedThreadPool(6);
+    private final ExecutorService workers = Executors.newFixedThreadPool(8);
+    private final ExecutorService fastOps = Executors.newFixedThreadPool(2);
+    private final ExecutorService nasWorkers = Executors.newFixedThreadPool(3);
+    private static final Set<String> FAST_OPS = Set.of(
+            "detailPoll", "detailStop", "detailExpand", "linePoll", "lineStop",
+            "themeGet", "themeSet", "sources", "cacheInfo",
+            "nasList", "nasCacheList", "nasCacheLookup"
+    );
     private static final Set<String> INDEPENDENT = Set.of(
             "heroResume", "suggest", "themeGet", "themeSet", "cacheInfo", "cacheClear",
             "liveSourcesGet", "liveSourceSelect", "liveSourceAdd", "liveSourceRemove",
@@ -128,15 +137,28 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
             "nasScan", "nasTest", "nasTestWrite", "nasSave", "nasBrowse", "nasPlay",
             "nasCacheEnqueue", "nasCachePlay"
     );
-    private final ExecutorService localReads = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(16), new ThreadPoolExecutor.CallerRunsPolicy());
-    private final ExecutorService remoteSuggestions = new ThreadPoolExecutor(0, 2, 15, TimeUnit.SECONDS, new SynchronousQueue<>());
+    private final ExecutorService localReads = new ThreadPoolExecutor(2, 3, 30, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>());
+    private final ExecutorService remoteSuggestions = new ThreadPoolExecutor(0, 3, 15, TimeUnit.SECONDS, new SynchronousQueue<>());
     private final ReentrantReadWriteLock sourceLock = new ReentrantReadWriteLock();
     private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile boolean cachedMotionEnabled = true;
     private final Runnable deferredBootConfig = () -> {
         if (isFinishing() || isDestroyed()) return;
-        LiveConfig.get().init().load();
-        WallConfig.get().init();
+        Task.execute(() -> {
+            LiveConfig.get().init().load();
+            WallConfig.get().init();
+            GuanyingCatalog c = this.catalog;
+            if (c != null) c.prefetchEnabledManifests();
+        });
+    };
+    private final Runnable deferredRendererStart = () -> {
+        if (!this.visible || isFinishing() || isDestroyed()) return;
+        try {
+            startRenderer();
+        } catch (RuntimeException ignored) {
+            // The cast screen can retry when the renderer becomes available.
+        }
     };
     private final AtomicReference<String> wantedPresentation = new AtomicReference<>();
     record Presentation(String id, JSONObject item, String seekKey, long seekPosition) {}
@@ -295,11 +317,20 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         theme = new GuanyingTheme(this);
+        cachedMotionEnabled = systemMotionEnabled(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(theme.background()));
         catalog = new GuanyingCatalog(this);
         library = new GuanyingLibrary(this, catalog);
         GuanyingSwitchLines.attach(this, catalog, library);
-        attachNasCacheResolver();
+        // Overlap cold-start catalog warm-up & NAS resolver setup with WebView initialization!
+        Task.execute(this::attachNasCacheResolver);
+        workers.execute(() -> {
+            try { catalog.home(); } catch (Throwable ignored) { }
+        });
+        localReads.execute(() -> {
+            try { catalog.sources(); } catch (Throwable ignored) { }
+            try { library.heroResume(); } catch (Throwable ignored) { }
+        });
         library.setOnShelfChanged(() -> refreshIfVisible(false));
         pendingIntent = state == null ? getIntent() : null;
         pendingSearch = state == null ? null : state.getString("externalSearch");
@@ -308,11 +339,18 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         web = new WebView(this);
         web.setBackgroundColor(theme.background());
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+        }
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setSupportMultipleWindows(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            settings.setOffscreenPreRaster(true);
+        }
         // Some source posters use HTTP. All executable content comes from the APK.
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         WebViewAssetLoader assets = new WebViewAssetLoader.Builder()
@@ -361,7 +399,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
 
     private final class Bridge {
         @JavascriptInterface
-        public boolean motionEnabled() { return systemMotionEnabled(GuanyingActivity.this); }
+        public boolean motionEnabled() { return cachedMotionEnabled; }
 
         @JavascriptInterface
         public void cancelPresentation(String id) {
@@ -409,7 +447,15 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
                         args.put("localOnly", true);
                     }
                 }
-                (INDEPENDENT.contains(op) ? localReads : workers).execute(task);
+                if (FAST_OPS.contains(op)) {
+                    fastOps.execute(task);
+                } else if (NAS_ASYNC_OPS.contains(op)) {
+                    nasWorkers.execute(task);
+                } else if (INDEPENDENT.contains(op)) {
+                    localReads.execute(task);
+                } else {
+                    workers.execute(task);
+                }
             } catch (JSONException | RejectedExecutionException ignored) {
                 // A malformed message has no reliable callback id.
             }
@@ -530,10 +576,10 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     private static String scriptJson(String value) { return value.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"); }
 
     private static void sendReply(FragmentActivity owner, WebView page, JSONObject reply) {
-        String payload = scriptJson(reply.toString());
+        String quoted = scriptJson(JSONObject.quote(reply.toString()));
         owner.runOnUiThread(() -> {
             if (!owner.isDestroyed() && !owner.isFinishing() && page != null && page.isAttachedToWindow())
-                page.evaluateJavascript("window.GuanyingReply && window.GuanyingReply(" + payload + ")", null);
+                page.evaluateJavascript("window.GuanyingReply && window.GuanyingReply(JSON.parse(" + quoted + "))", null);
         });
     }
 
@@ -614,6 +660,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
                 UgreenNasStore.NasConfig cfg = UgreenNasStore.fromArgs(args);
                 if (args.optBoolean("verify", true)) UgreenNasClient.testConnection(cfg);
                 UgreenNasStore.NasConfig saved = UgreenNasStore.save(cfg);
+                UgreenNasClient.invalidateBrowseCache(saved.id);
                 UgreenNasStore.NasConfig def = UgreenNasStore.defaultCacheNas();
                 yield new JSONObject()
                         .put("saved", saved.toClientJson())
@@ -623,6 +670,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
             case "nasDelete" -> {
                 String delId = args.optString("id");
                 UgreenNasStore.delete(delId);
+                UgreenNasClient.invalidateBrowseCache(delId);
                 NasCacheManager.get().onNasDeleted(delId);
                 UgreenNasStore.NasConfig def = UgreenNasStore.defaultCacheNas();
                 yield new JSONObject()
@@ -632,7 +680,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
             case "nasBrowse" -> {
                 UgreenNasStore.NasConfig cfg = UgreenNasStore.get(args.optString("id"));
                 if (cfg == null) throw new IllegalArgumentException("未找到该绿联 NAS 配置，请重新添加");
-                yield UgreenNasClient.browse(cfg, args.optString("path", "")).toJson();
+                yield UgreenNasClient.browse(cfg, args.optString("path", ""), args.optBoolean("refresh", false)).toJson();
             }
             case "nasPlay" -> playNasVideo(args);
             case "nasCacheEnqueue" -> enqueueNasCache(args);
@@ -642,7 +690,10 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
             case "nasCachePlay" -> playNasCachedVideo(args);
             case "category" -> catalog.category(args.getString("group"), args.optString("sub"), Math.max(1, args.optInt("page", 1)), args.optBoolean("refresh"));
             case "search" -> catalog.search(args.getString("query"), Math.max(1, args.optInt("page", 1)));
-            case "detailStart" -> catalog.discovery.start(Long.parseLong(requestId), args);
+            case "detailStart" -> {
+                PlaybackService.warmForCatalog(this);
+                yield catalog.discovery.start(Long.parseLong(requestId), args);
+            }
             case "detailPoll" -> catalog.discovery.poll(args.getString("searchId"), args.optInt("after", 0));
             case "detailExpand" -> catalog.discovery.expand(args.getString("searchId"));
             case "detailStop" -> {
@@ -750,12 +801,17 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         if (direct == null) throw new IllegalStateException("无法创建绿联 NAS 播放列表");
         String token = direct.save();
         UgreenNasClient.VideoItem selected = target;
+        Result handoffDetail = direct.detail();
+        Result handoffMedia = direct.player(flagName, selected.streamUrl);
+        String handoffToken = GuanyingPlaybackHandoff.put(0, "ugreen_nas", vodId, flagName,
+                LibraryEpisodes.fingerprint(selected.streamUrl),
+                new GuanyingPlaybackHandoff.Snapshot("nas-" + System.nanoTime(), direct, handoffDetail, handoffMedia, null));
         long startPos = com.fongmi.android.tv.setting.PlayerSetting.isAutoResume() && selected.positionMs >= 3000L
                 ? selected.positionMs : -1L;
         return launchNative(null, () -> {
             PlaybackService.catalogLaunchingPlayer(this);
             VideoActivity.startEpisode(
-                    this, "ugreen_nas", vodId, vodTitle, poster, 0, flagName, selected.displayName, selected.streamUrl, startPos, token
+                    this, "ugreen_nas", vodId, vodTitle, poster, 0, flagName, selected.displayName, selected.streamUrl, startPos, token, handoffToken
             );
         });
     }
@@ -882,12 +938,17 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         if (direct == null) throw new IllegalStateException("无法创建绿联 NAS 缓存播放列表");
         String token = direct.save();
         UgreenNasClient.VideoItem selected = target;
+        Result handoffDetail = direct.detail();
+        Result handoffMedia = direct.player(flagName, selected.streamUrl);
+        String handoffToken = GuanyingPlaybackHandoff.put(0, "ugreen_nas", vodId, flagName,
+                LibraryEpisodes.fingerprint(selected.streamUrl),
+                new GuanyingPlaybackHandoff.Snapshot("nas-" + System.nanoTime(), direct, handoffDetail, handoffMedia, null));
         long startPos = com.fongmi.android.tv.setting.PlayerSetting.isAutoResume() && selected.positionMs >= 3000L
                 ? selected.positionMs : -1L;
         return launchNative(null, () -> {
             PlaybackService.catalogLaunchingPlayer(this);
             VideoActivity.startEpisode(
-                    this, "ugreen_nas", vodId, vodTitle, poster, 0, flagName, selected.displayName, selected.streamUrl, startPos, token
+                    this, "ugreen_nas", vodId, vodTitle, poster, 0, flagName, selected.displayName, selected.streamUrl, startPos, token, handoffToken
             );
         });
     }
@@ -1392,6 +1453,7 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
         super.onResume();
         visible = true;
         openingNativePlayback = false;
+        cachedMotionEnabled = systemMotionEnabled(this);
         PlaybackService.catalogResumed(this);
         if (catalog != null) catalog.discovery.nativeScreen(false);
         if (web != null) {
@@ -1400,10 +1462,9 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
                     + JSONObject.quote(resumeCancelledPlay) + ")", null);
         }
         resumeCancelledPlay = null;
-        try {
-            startRenderer();
-        } catch (RuntimeException ignored) {
-            // The cast screen can retry when the renderer becomes available.
+        if (!rendererStarted) {
+            main.removeCallbacks(deferredRendererStart);
+            main.postDelayed(deferredRendererStart, 2500);
         }
         refreshIfVisible(true);
         deliverPlayerReturn();
@@ -1430,16 +1491,19 @@ public final class GuanyingActivity extends FragmentActivity implements SiteList
     protected void onDestroy() {
         visible = false;
         main.removeCallbacks(deferredBootConfig);
+        main.removeCallbacks(deferredRendererStart);
         PlaybackService.catalogPaused(this, false);
         if (catalog != null) EventBus.getDefault().unregister(this);
         if (rendererStarted) DLNARendererService.stop(this);
         playback.shutdownNow();
         slowPlayback.shutdownNow();
         workers.shutdownNow();
+        fastOps.shutdownNow();
+        nasWorkers.shutdownNow();
         localReads.shutdownNow();
         remoteSuggestions.shutdownNow();
         GuanyingSwitchLines.detach(this);
-        NasCacheManager.get().clearStreamResolver(nasCacheResolver);
+        if (nasCacheResolver != null) NasCacheManager.get().clearStreamResolver(nasCacheResolver);
         if (catalog != null) catalog.close();
         if (library != null) library.close();
         if (web != null) {

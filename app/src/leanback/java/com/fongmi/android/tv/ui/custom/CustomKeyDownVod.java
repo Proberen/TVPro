@@ -15,6 +15,7 @@ public class CustomKeyDownVod extends GestureDetector.SimpleOnGestureListener {
 
     private final GestureDetector detector;
     private final Listener listener;
+    private final Runnable seekEndTask;
     private boolean changeSpeed;
     private boolean full;
     private long holdTime;
@@ -26,6 +27,10 @@ public class CustomKeyDownVod extends GestureDetector.SimpleOnGestureListener {
     private CustomKeyDownVod(Activity activity) {
         this.detector = new GestureDetector(activity, this);
         this.listener = (Listener) activity;
+        this.seekEndTask = () -> {
+            long delta = this.holdTime;
+            if (delta != 0) this.listener.onSeekEnd(delta);
+        };
     }
 
     public boolean onTouchEvent(MotionEvent e) {
@@ -48,11 +53,13 @@ public class CustomKeyDownVod extends GestureDetector.SimpleOnGestureListener {
 
     private void check(KeyEvent event) {
         if (KeyUtil.isActionDown(event) && KeyUtil.isLeftKey(event)) {
+            App.removeCallbacks(seekEndTask);
             listener.onSeeking(subTime());
         } else if (KeyUtil.isActionDown(event) && KeyUtil.isRightKey(event)) {
+            App.removeCallbacks(seekEndTask);
             listener.onSeeking(addTime());
         } else if (KeyUtil.isActionUp(event) && (KeyUtil.isLeftKey(event) || KeyUtil.isRightKey(event))) {
-            App.post(() -> listener.onSeekEnd(holdTime), 250);
+            App.post(seekEndTask, 140);
         } else if (KeyUtil.isActionUp(event) && KeyUtil.isUpKey(event)) {
             if (changeSpeed) listener.onSpeedEnd();
             else listener.onKeyUp();
@@ -88,6 +95,7 @@ public class CustomKeyDownVod extends GestureDetector.SimpleOnGestureListener {
     }
 
     public void reset() {
+        App.removeCallbacks(seekEndTask);
         holdTime = 0;
     }
 
