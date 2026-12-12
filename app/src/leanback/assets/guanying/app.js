@@ -1489,12 +1489,32 @@
     field.placeholder = '输入片名';
     field.value = v.draft;
     field.oncompositionstart = function () { cancelSuggestions(v); v.composing = true; };
-    field.oncompositionend = function () { v.composing = false; v.draft = field.value; suggest(v); };
-    field.oninput = function (event) {
+    function editQuery() {
       v.draft = field.value;
-      if (!event.isComposing && !v.composing) suggest(v);
+      clear.hidden = !v.draft;
+      if (v.query && v.query !== v.draft.trim()) {
+        // Retire the submitted query, including any page still in flight.
+        v.ticket++;
+        v.query = v.error = '';
+        v.items = [];
+        v.page = 0;
+        v.more = false;
+        v.status = 'idle';
+        renderSearch(v);
+      }
+      suggest(v);
+      focusIndex = null;
+    }
+    field.oncompositionend = function () { v.composing = false; editQuery(); };
+    field.oninput = function (event) {
+      if (!event.isComposing && !v.composing) editQuery();
     };
     button(form, 'search-submit', '搜索', 'pill primary', null).type = 'submit';
+    var clear = button(form, 'search-clear', '清除', 'pill', function () {
+      field.value = '';
+      editQuery();
+      moveFocus(field);
+    });
     var rail = scrolling(row(body, 'suggestions rail'), 'suggestions', 'x');
     rail.setAttribute('aria-label', '搜索联想');
     rail.hidden = true;
@@ -1571,6 +1591,7 @@
     if (!results) { makeSearch(v); results = pane.querySelector('.search-results'); }
     var field = pane.querySelector('[data-key="query"]');
     if (field && document.activeElement !== field && field.value !== v.draft) field.value = v.draft;
+    pane.querySelector('[data-key="search-clear"]').hidden = !v.draft;
     if (sources.status !== 'ready' || !sources.active) {
       results.resultQuery = '';
       results.discoverySig = '';
@@ -3541,16 +3562,27 @@
     orderButtons(grid, ordered, focused);
   }
 
+  function playableNow(v, line) {
+    return ready(line) && (!(v.episodeKey || v.resumeTarget) || !!matchedEpisode(v, line));
+  }
+
   function renderLines(v, all) {
     var ui = v.ui;
     var filters = { all: function () { return true; }, ready: ready,
       login: function (l) { return l.status === 'login' || l.status === 'folder'; },
       pending: function (l) { return l.status === 'candidate'; },
       failed: function (l) { return l.status === 'timeout' || l.status === 'unavailable'; } };
-    var recommended = all.filter(function (l) { return !lineEvidence(l, matchedEpisode(v, l)).verifiedNon4k; });
-    if ((!recommended.length || (all.some(ready) && !recommended.some(function (l) {
-      return ready(l) || l.status === 'login' || l.status === 'folder' || l.action === 'activate';
-    }))) && all.length) recommended = all;
+    // Keep failed providers and unverified candidates out of the play shortcuts.
+    var recommended = all.filter(function (l) { return playableNow(v, l); });
+    var heading = '推荐线路';
+    if (!recommended.length && all.length) {
+      recommended = all.filter(function (l) {
+        return ready(l) || filters.login(l) || l.action === 'activate' || l.action === 'inspect';
+      });
+      heading = recommended.length ? '待确认线路' : '线路状态';
+      if (!recommended.length) recommended = all;
+    }
+    text(ui.lineTitle, heading);
     lineGrid(v, ui.lines, recommended, 4, 'line:');
     visibleWhen(ui.full, v.expanded);
     var filtered = v.expanded ? all.filter(filters[v.lineFilter]) : [];
@@ -4067,8 +4099,8 @@
       all = linesFor(v);
       reconcileSelection(v, all);
     }
-    ui.lineSummary = { ready: all.filter(ready).length,
-      actionable: all.some(function (l) { return l.status === 'folder' || l.status === 'login' || l.action === 'activate'; }),
+    ui.lineSummary = { ready: all.filter(function (l) { return playableNow(v, l); }).length,
+      actionable: all.some(function (l) { return ready(l) || l.action === 'inspect' || l.status === 'folder' || l.status === 'login' || l.action === 'activate'; }),
       failed: all.some(function (l) { return l.status === 'timeout' || l.status === 'unavailable'; }) };
     updateLineProgress(v, ui.lineSummary);
     var message = v.playError || (v.resumeTarget && !v.episodeKey ?
@@ -4215,7 +4247,7 @@
       ui.sourceSettings = sourceAction(recovery);
       var pane = append(section, 'section', 'detail-section');
       var title = append(pane, 'div', 'section-head');
-      append(title, 'h2', '', '推荐线路');
+      ui.lineTitle = append(title, 'h2', '', '推荐线路');
       ui.progress = append(title, 'span', 'quiet');
       ui.progress.setAttribute('role', 'status');
       ui.progress.setAttribute('aria-live', 'polite');
