@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -208,6 +209,28 @@ public final class GuanyingSwitchLines {
         if (line != null && line.watch.session.pending == line) line.watch.session.pending = null;
     }
 
+    /** Capture the played episode, including automatic advances, before the adapter can switch again. */
+    public static void rememberOutput(Intent playback, int cid, String source, String flag, Episode episode,
+                                      List<Episode> episodes, String directToken, Executor writer) {
+        String token = playback.getStringExtra(SESSION);
+        Session s = token == null ? null : sessions.get(token);
+        if (s == null || source == null || episode == null || episodes == null) return;
+        Physical current = new Physical(cid, playback.getStringExtra("key"), playback.getStringExtra("id"));
+        if (!current.equals(s.confirmed == null ? s.initial : s.confirmed)) return;
+        List<Episode> items = new ArrayList<>(episodes);
+        writer.execute(() -> {
+            Map<Episode, String> keys = EpisodeAligner.keys(items, PlaybackHistory.work(s.origin));
+            String key = keys.get(episode);
+            if (key == null || key.isEmpty()) return;
+            Map<String, Episode> line = new HashMap<>();
+            for (Episode item : items) if (keys.containsKey(item)) line.putIfAbsent(keys.get(item), item);
+            try {
+                s.owner.library.rememberSelection(s.origin, source, current.site(), current.id(), flag, key,
+                        episode.getName(), directToken, GuanyingLibrary.nextName(key, line));
+            } catch (JSONException ignored) {}
+        });
+    }
+
     public static boolean onConfirmedFirstFrame(Line line) {
         if (line == null) return false;
         Session s = line.watch.session;
@@ -215,9 +238,8 @@ public final class GuanyingSwitchLines {
         if (sessions.get(s.token) != s || s.pending != line) return false;
         try {
             if (!s.owner.catalog.enabled().contains(line.source())) return false;
-            s.owner.library.rememberSelection(s.origin, line.source(), line.site(), line.id(), line.flag(),
-                    line.row.episodeKey(), line.episodeName(), line.direct().save(), line.row.nextName());
-            line.direct().confirmed();
+            // A paused swap can render a preview. Persist only once playback actually starts,
+            // on the same sequential writer as a normal selection or an automatic next episode.
             s.confirmed = physical;
             s.pending = null;
             return true;

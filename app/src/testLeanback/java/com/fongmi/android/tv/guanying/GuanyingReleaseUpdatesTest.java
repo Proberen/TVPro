@@ -157,7 +157,7 @@ public class GuanyingReleaseUpdatesTest {
         assertThrows(IOException.class, () -> parseRelease(release(asset().put("state", "new"))));
     }
 
-    @Test public void selectsMatchingAbiAssetAndFallsBackToUniversal() throws Exception {
+    @Test public void acceptsOnlyUniversalTvAsset() throws Exception {
         String arm64Name = "TVPro-0.4.0-android-tv-arm64-v8a.apk";
         String arm32Name = "TVPro-0.4.0-android-tv-armeabi-v7a.apk";
         String base = "https://github.com/Proberen/TVPro/releases/download/v0.4.0/";
@@ -166,16 +166,9 @@ public class GuanyingReleaseUpdatesTest {
         JSONObject universal = asset();
         JSONObject allThree = release(arm32, universal, arm64);
 
-        GuanyingReleaseUpdates.Release picked64 = parseRelease(allThree, new String[]{"arm64-v8a", "armeabi-v7a"});
-        assertEquals(base + arm64Name, picked64.url);
-
-        GuanyingReleaseUpdates.Release picked32 = parseRelease(allThree, new String[]{"armeabi-v7a"});
-        assertEquals(base + arm32Name, picked32.url);
-
-        GuanyingReleaseUpdates.Release fallback = parseRelease(release(universal), new String[]{"arm64-v8a", "armeabi-v7a"});
-        assertEquals(URL, fallback.url);
-
-        assertThrows(IOException.class, () -> parseRelease(release(arm32), new String[]{"arm64-v8a"}));
+        assertEquals(URL, parseRelease(allThree).url);
+        assertEquals(URL, parseRelease(release(universal)).url);
+        assertThrows(IOException.class, () -> parseRelease(release(arm32, arm64)));
     }
 
     @Test public void requiresPublishedStableSemVerAndComparesNumericComponents() throws Exception {

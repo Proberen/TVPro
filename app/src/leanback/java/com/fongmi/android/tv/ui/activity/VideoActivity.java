@@ -201,6 +201,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private GuanyingPlaybackHandoff.Snapshot mHandoff;
     private String mRequestId;
     private String mActiveLibraryRequest;
+    private boolean mLibraryOutputSeen;
+    private boolean mLibraryPlaybackConfirmed;
     private Result mLibraryMedia;
     private LineSwitchDialog mLineDialog;
     private GuanyingSwitchLines.Subscription mLineSubscription;
@@ -517,10 +519,6 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         return getIntent().hasExtra(SHELF_DIRECT);
     }
 
-    private boolean isNasPlayback() {
-        return "ugreen_nas".equals(getKey());
-    }
-
     private int playbackCid() {
         return isDirectPlayback() ? getIntent().getIntExtra(SHELF_CONFIG, -1) : VodConfig.getCid();
     }
@@ -675,6 +673,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (id.isEmpty()) return;
         if (isLibraryPlayback() || intent.hasExtra(SHELF_CONFIG)) {
             saveHistory();
+            resetLibraryOutput();
             getViewModelStore().clear();
             setIntent(intent);
             recreate();
@@ -1043,7 +1042,6 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         }
         action.qualityOptions.setVisibility(compact && hasQualityOptions() && PlayerButtonSetting.isVisible(PlayerButtonSetting.VIDEO) ? View.VISIBLE : View.GONE);
         action.danmaku.setVisibility(View.GONE);
-        if (isNasPlayback()) action.change2.setVisibility(View.GONE);
         int position = mEpisodeAdapter.getSelectedPosition();
         boolean previous = position > 0;
         boolean next = position >= 0 && position + 1 < mEpisodeAdapter.getItemCount();
@@ -1336,6 +1334,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void getPlayer(Flag flag, Episode episode) {
+        resetLibraryOutput();
         syncHudTitle(getString(R.string.detail_title, mBinding.name.getText(), episode.getName()));
         playerStartTime = System.currentTimeMillis();
         beginPlayHealth();
@@ -1389,12 +1388,12 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     private void scheduleNextEpisodePreResolve() {
         App.removeCallbacks(mPreResolveNextTask);
-        if (isDirectPlayback() || isNasPlayback() || mEpisodeAdapter == null || getFlag() == null) return;
+        if (isDirectPlayback() || mEpisodeAdapter == null || getFlag() == null) return;
         App.post(mPreResolveNextTask, 2200);
     }
 
     private void preResolveNextEpisodeAsync() {
-        if (isFinishing() || isDestroyed() || isDirectPlayback() || isNasPlayback()) return;
+        if (isFinishing() || isDestroyed() || isDirectPlayback()) return;
         if (mEpisodeAdapter == null || getFlag() == null || mEpisodeAdapter.getItemCount() < 2) return;
         Episode nextEp = mHistory != null && mHistory.isRevPlay() ? mEpisodeAdapter.getPrev() : mEpisodeAdapter.getNext();
         if (nextEp == null || nextEp.isSelected() || TextUtils.isEmpty(nextEp.getUrl())) return;
@@ -1447,6 +1446,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (isLibraryPlayback()) {
             if (mRequestId == null) mRequestId = PlaybackTrace.newRequestId();
             mLibraryMedia = result;
+            mLibraryOutputSeen = false;
             mActiveLibraryRequest = mRequestId;
             metadata = PlaybackTrace.forRequest(metadata, mRequestId);
             PlaybackTrace.perf(mRequestId, "media-ready");
@@ -1563,7 +1563,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     @Override
     public void onItemClick(Result result) {
         beginPlayHealth();
-        startPlayer(getHistoryKey(), result, isUseParse(), getSite().getTimeout(), buildMetadata());
+        startPlayer(getHistoryKey(), result, isUseParse(), getSite().getTimeout(), retryMetadata(buildMetadata()));
     }
 
     private void reverseEpisode(boolean scroll) {
@@ -2821,11 +2821,56 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         player().start(PlaySpec.from(line.media(), key, metadata), Constant.TIMEOUT_PLAY, playing, position);
     }
 
+    private void resetLibraryOutput() {
+        mActiveLibraryRequest = null;
+        mLibraryOutputSeen = false;
+        mLibraryPlaybackConfirmed = false;
+    }
+
+    private boolean awaitingLibraryOutput() {
+        return !mLibraryPlaybackConfirmed && getIntent().getStringExtra("guanying.returnSource") != null;
+    }
+
+    private MediaMetadata retryMetadata(MediaMetadata metadata) {
+        if (!awaitingLibraryOutput()) return metadata;
+        mLibraryOutputSeen = false;
+        mActiveLibraryRequest = PlaybackTrace.newRequestId();
+        return PlaybackTrace.forRequest(metadata, mActiveLibraryRequest);
+    }
+
+    // Reused IJK engines do not produce the per-media callback. Require the current
+    // request and its own telemetry session, never just an inherited seek position.
+    private boolean hasIjkFrame() {
+        if (!player().isIjk()) return false;
+        MediaMetadata metadata = player().getMetadata();
+        if (metadata == null || metadata.extras == null || !mActiveLibraryRequest.equals(metadata.extras.getString("tvpro.request"))) return false;
+        var facts = player().getPlaybackAutoContext();
+        return facts.session().traceId().equals(player().getPlaybackTraceId()) && facts.runtime().firstFrameElapsedMs().value() > 0;
+    }
+
+    private void confirmLibraryPlayback() {
+        if (mActiveLibraryRequest == null || mLibraryPlaybackConfirmed || mSwitch != null || mHistory == null
+                || service() == null || !isOwner() || isPlaybackExiting() || !player().isPlaying()
+                || !getHistoryKey().equals(player().getKey()) || (!mLibraryOutputSeen && !hasIjkFrame())) return;
+        mLibraryPlaybackConfirmed = true;
+        if (mDirectPlayback != null) mDirectPlayback.confirmed();
+        String source = getIntent().getStringExtra("guanying.returnSource");
+        if (source == null || Setting.isIncognito()) return;
+        Flag flag = getFlag();
+        if (flag != null) GuanyingSwitchLines.rememberOutput(getIntent(), playbackCid(), source, flag.getFlag(),
+                getPlaybackEpisode(), flag.getEpisodes(), getIntent().getStringExtra(SHELF_DIRECT), SHELF_HISTORY_WRITER);
+        saveHistory();
+    }
+
     @Override
     protected void onVerifiedOutput(String rid, boolean video) {
         LineAttempt attempt = mSwitch;
         if (attempt == null) {
-            if (rid.equals(mActiveLibraryRequest) && mDirectPlayback != null) mDirectPlayback.confirmed();
+            if (!rid.equals(mActiveLibraryRequest)) return;
+            // PlayerManager emits an audio callback only for a ready, audio-only playlist.
+            if (!video && player().getCurrentTracks().containsType(C.TRACK_TYPE_VIDEO)) return;
+            mLibraryOutputSeen = true;
+            confirmLibraryPlayback();
             return;
         }
         if (!attempt.rid().equals(rid) || !attempt.key().equals(player().getKey())) return;
@@ -2841,6 +2886,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
                 .putExtra(SHELF_DIRECT, line.directToken()).putExtra("guanying.returnSource", line.source());
         mDirectPlayback = line.direct();
         mActiveLibraryRequest = attempt.rid();
+        mLibraryPlaybackConfirmed = false;
+        mLibraryOutputSeen = true;
         mLibraryMedia = line.media();
         mHistory = mHistory.copy();
         mHistory.setKey(attempt.key());
@@ -2866,7 +2913,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         syncHudTitle(getString(R.string.detail_title, mBinding.name.getText(), line.episodeName()));
         mClock.setCallback(this);
         PlaybackEventCollector.get().updateHistory(mHistory);
-        syncHistory();
+        confirmLibraryPlayback();
         hideProgress();
         PlaybackTrace.perf(rid, "switch-committed");
     }
@@ -2881,7 +2928,9 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         PlaybackTrace.perf(attempt.rid(), "switch-rollback");
         if (isFinishing() || isDestroyed() || isPlaybackExiting() || service() == null) return;
         PlaySpec original = attempt.original();
-        original.setMetadata(PlaybackTrace.forRequest(buildMetadata(), PlaybackTrace.newRequestId()));
+        mLibraryOutputSeen = false;
+        mActiveLibraryRequest = PlaybackTrace.newRequestId();
+        original.setMetadata(PlaybackTrace.forRequest(buildMetadata(), mActiveLibraryRequest));
         mRestoringLine = true;
         mHistory.setPosition(attempt.position());
         player().start(original, Constant.TIMEOUT_PLAY, attempt.playing(), attempt.position());
@@ -3845,7 +3894,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (result == null || result.hasMsg() || result.getRealUrl().isEmpty()) {
             Notify.show(result != null && result.hasMsg() ? result.getMsg() : getString(R.string.error_play_url));
         } else {
-            player().switchPlayer(type, result, getHistoryKey(), metadata, isUseParse(), position, speed, repeat);
+            player().switchPlayer(type, result, getHistoryKey(), retryMetadata(metadata), isUseParse(), position, speed, repeat);
         }
         setPlayerKernel();
         setDecode();
@@ -4119,7 +4168,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private boolean checkHistory(Vod item) {
-        mHistory = mHandoff == null ? null : mHandoff.history();
+        mHistory = mHandoff == null || mHandoff.history() == null ? null : mHandoff.history().copy();
         if (mHistory == null) mHistory = AppDatabase.get().getHistoryDao().find(playbackCid(), getHistoryKey());
         boolean hasHistory = mHistory != null;
         if (!hasHistory) mHistory = createHistory(item);
@@ -4218,14 +4267,12 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void saveHistory(boolean exit) {
-        if (mSwitch != null || mHistory == null || Setting.isIncognito()) return;
+        if (mSwitch != null || mHistory == null || Setting.isIncognito() || awaitingLibraryOutput()) return;
         if (service() != null && isOwner()) {
             updatePlaybackHistoryPosition();
             mHistory.setCreateTime(System.currentTimeMillis());
         }
         if (exit && service() != null) PlaybackEventCollector.get().onStop(player());
-        persistNasProgressIfNeeded(false);
-        if (isNasPlayback()) return;
         if (!canSavePlaybackHistory(mHistory)) return;
         History history = mHistory.copy();
         boolean mergeByTitle = !getIntent().hasExtra(SHELF_CONFIG);
@@ -4237,20 +4284,9 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void syncHistory() {
-        if (mSwitch != null || mHistory == null || Setting.isIncognito()) return;
-        persistNasProgressIfNeeded(false);
-        if (isNasPlayback()) return;
+        if (mSwitch != null || mHistory == null || Setting.isIncognito() || awaitingLibraryOutput()) return;
         History history = mHistory.copy();
         persistHistory(history::save);
-    }
-
-    private void persistNasProgressIfNeeded(boolean completed) {
-        if (!isNasPlayback() || mHistory == null) return;
-        String url = mHistory.getEpisodeUrl();
-        if (TextUtils.isEmpty(url)) return;
-        long pos = completed ? 0L : Math.max(0L, mHistory.getPosition());
-        long dur = Math.max(0L, mHistory.getDuration());
-        Task.execute(() -> com.fongmi.android.tv.nas.UgreenNasStore.saveProgressForStreamUrl(url, pos, dur));
     }
 
     private void persistHistory(Runnable write) {
@@ -6019,6 +6055,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         }
         recordPlayHealth(false, msg);
         if (isLibraryPlayback() && isOwner()) saveHistory();
+        mActiveLibraryRequest = null;
+        mLibraryOutputSeen = false;
         Track.delete(player().getKey());
         mClock.setCallback(null);
         clearLyrics();
@@ -6077,7 +6115,6 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
                 player().reset();
                 break;
             case Player.STATE_ENDED:
-                if (isNasPlayback()) persistNasProgressIfNeeded(true);
                 if (getIntent().hasExtra(SHELF_CONFIG) && mHistory != null && isOwner() && !hasDiscNavigationTimeline()) {
                     long duration = player().getDuration();
                     if (duration > 0) {
@@ -6097,6 +6134,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         syncKaraokePosition();
         checkAudioPlayImg(isPlaying);
         if (isPlaying) {
+            confirmLibraryPlayback();
             if (isLibraryPlayback() && service() != null) recordLibrarySize(player().getPlayer().getVideoSize());
             hideCenter();
         } else if (isPaused()) {
@@ -6279,6 +6317,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     @Override
     public void onTimeChanged(long time) {
         if (mSwitch != null || mHistory == null || !isOwner()) return;
+        confirmLibraryPlayback();
+        if (awaitingLibraryOutput()) return;
         long position, duration;
         mHistory.setCreateTime(time);
         if (hasDiscNavigationTimeline()) {

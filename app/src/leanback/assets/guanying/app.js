@@ -22,14 +22,14 @@
   var themeSaving = false;
   var suggestionSeq = 0;
   var rankGroup = { id: 'douban_rank', name: '豆瓣榜单', subs: [] };
-  var tabs = { home: page('home'), category: page('category'), search: page('search'), nas: page('nas'), more: page('more') };
+  var tabs = { home: page('home'), category: page('category'), search: page('search'), more: page('more') };
   var libraryTabs = { keep: page('library'), history: page('library'), following: page('library') };
   libraryTabs.keep.section = 'keep';
   libraryTabs.history.section = 'history';
   libraryTabs.following.section = 'following';
   var heroState = { index: 0, preview: null, timer: 0, previewTimer: 0 };
   var SEARCH_HISTORY_KEY = 'tvpro_search_history_v1';
-  var topLevelTabs = { home: true, category: true, search: true, nas: true, more: true };
+  var topLevelTabs = { home: true, category: true, search: true, more: true };
   var view = tabs.home;
   var stack = [];
   var painted = null;
@@ -50,8 +50,6 @@
   var savingPlayback = false;
   var detailRun = null;
   var lineQualities = new WeakMap();
-  var nasDevicesCache = { loaded: false, list: [], defaultCacheNasId: '' };
-  var nasCacheState = { tasks: [], activeCount: 0, completedCount: 0, timer: 0, sig: '' };
   function createPane(name) {
     var node = document.createElement('div');
     node.className = name === 'stage' ? 'screen-pane' : 'screen-pane pane-inactive';
@@ -65,14 +63,12 @@
     home: createPane('home'),
     category: createPane('category'),
     search: createPane('search'),
-    nas: createPane('nas'),
     more: createPane('more'),
     stage: createPane('stage')
   };
   function paneFor(v) { return (v && panes[v.kind]) || panes.stage; }
   var featureGroups = [
     { label: '媒体工具', items: [
-      { id: 'nas', label: '绿联 NAS', icon: 'M3 4h18v7H3z M3 13h18v7H3z M7.5 7.5h.01 M7.5 16.5h.01 M12 7.5h5 M12 16.5h5' },
       { id: 'files', label: '本地文件', icon: 'M3 6h7l2 3h9v11H3z' },
       { id: 'cast', label: '投屏接收', icon: 'M3 9V4h18v15h-7 M3 15a5 5 0 0 1 5 5 M3 11a9 9 0 0 1 9 9 M3 19v1h1' },
       { id: 'push', label: '链接推送', icon: 'M10 14l4-4 M8 15l-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0 M13 16a3 3 0 0 0 4 0l4-4a3 3 0 0 0-4-4l-1 1' }
@@ -182,6 +178,7 @@
   }
 
   function sameWork(a, b) {
+    if (a.historyWorkKey && b.historyWorkKey) return a.historyWorkKey === b.historyWorkKey;
     var keyA = itemKey(a), keyB = itemKey(b), lastA = lastPlaybackKey(a), lastB = lastPlaybackKey(b);
     return keyA === keyB || a.workKey && a.workKey === b.workKey ||
       lastA === keyB || lastB === keyA || lastA && lastA === lastB;
@@ -459,7 +456,7 @@
   function prepare(v) {
     if (v.version === revision) return;
     v.version = revision;
-    if (v.kind === 'more' || v.kind === 'nas') return;
+    if (v.kind === 'more') return;
     if (v.kind === 'search') cancelSuggestions(v);
     v.ticket++;
     v.status = 'idle';
@@ -474,13 +471,13 @@
     v.folder = null;
     v.ui = null;
     v.lastPlayedLine = '';
-    v.playedEpisode = v.returnedLine = v.loginPrompt = v.review = v.supplement = v.folderTarget = null;
+    v.playedEpisode = v.loginPrompt = v.review = v.supplement = v.folderTarget = null;
     v.resumingItem = v.userSelected = v.seekLineFocus = false;
     v.switchFrom = null;
     v.pendingLogin = null;
     v.playError = v.pendingLine = v.lineReturnKey = '';
     v.expanded = false;
-    v.lineFilter = 'all';
+    v.lineFilter = v.lineKind = v.lineQuality = 'all';
     v.visibleLines = 24;
     v.group = v.wantRank ? rankGroup : null;
     v.wantRank = false;
@@ -544,12 +541,16 @@
       if (!error) {
         var item = data && data.item;
         heroResume.record = valid(item) && str(data.resumeKey) ? data : null;
-        var display = heroResume.record ? { identity: itemKey(item), workKey: str(item.workKey), title: nameOf(item),
+        var display = heroResume.record ? { identity: itemKey(item), workKey: str(item.historyWorkKey || item.workKey), title: nameOf(item),
           episode: str(data.episodeLabel), next: data.next === true, percent: data.next !== true && Number.isFinite(data.progress) ?
             Math.max(0, Math.min(100, Math.round(data.progress))) : null,
           artwork: [item.backdrop, item.artworkHero, item.artworkFallback, item.poster] } : null;
         var signature = JSON.stringify(display);
         changed = changed || signature !== heroResume.signature;
+        if (changed && display) {
+          heroState.index = 0;
+          heroState.preview = null;
+        }
         heroResume.display = display;
         heroResume.signature = signature;
       }
@@ -670,15 +671,14 @@
 
   function tracked(item) {
     if (!item) return null;
-    var key = itemKey(item);
     var items = shelf.watch.concat(shelf.following);
-    for (var i = 0; i < items.length; i++) if (itemKey(items[i]) === key) return items[i];
+    for (var i = 0; i < items.length; i++) if (sameWork(items[i], item)) return items[i];
     return null;
   }
 
   function reflectShelf(changed, returned) {
     var record = tracked(home.feature);
-    if (record && home.detail) {
+    if (record && home.detail && itemKey(record) === itemKey(home.feature)) {
       home.detail.targetRoute = record.targetRoute;
       home.detail.targetEpisode = record.targetEpisode;
       home.detail.playLabel = record.playLabel;
@@ -687,7 +687,7 @@
     if (view.kind === 'detail' && view.data) {
       record = tracked(view.item);
       if (record) view.data.followed = !!record.followed;
-      if (returned && playedKey === itemKey(view.item)) readDetail(view);
+      if (returned && playedKey === itemKey(view.item)) readDetail(view, true);
       else if (changed) updateDetailHead(view);
     }
   }
@@ -701,7 +701,8 @@
     }, 180);
   }
 
-  function readDetail(v) {
+  function readDetail(v, returned) {
+    var input = lastInputAt;
     v.status = 'loading';
     var ticket = ++v.ticket;
     var version = revision;
@@ -712,6 +713,9 @@
       if (!error) {
         v.data = data;
         prepareLocalLines(v);
+        if (returned && !v.resumeTarget && input === lastInputAt && data.lastEpisodeKey) {
+          v.resumingItem = true;
+        }
       }
       if (view === v) show();
     });
@@ -770,13 +774,8 @@
   }
 
   function demand(v) {
-    if (v.kind === 'nas') {
-      if (!v.nasLoaded) readNasList(v);
-      if (!v.nasTasksLoaded) readNasCacheTasks(v, true);
-    }
     if (v.kind === 'settings' && v.status === 'idle') readSettings(v);
     if (v.kind === 'settings' && v.section === 'live' && !v.liveStatus) readLiveSources(v);
-    if (v.kind === 'settings' && v.section === 'advanced' && !v.cacheStatus) readCache(v);
     if (v.kind === 'cast' && v.status === 'idle') readCast(v);
     if (sources.status !== 'ready') return;
     if (v.kind === 'home' && (shelf.status === 'idle' || shelf.dirty)) readShelf();
@@ -947,6 +946,7 @@
 
   function syncHeroTimer() {
     clearHeroTimer();
+    if (heroResume.record && heroState.index === 0) return;
     var slides = heroSlides();
     if (view !== tabs.home || modal || document.hidden || heroState.preview || slides.length <= 1) return;
     heroState.timer = setInterval(function () {
@@ -1041,6 +1041,10 @@
   }
 
   function renderHome() {
+    if (painted !== tabs.home && heroResume.record) {
+      heroState.index = 0;
+      heroState.preview = null;
+    }
     var pane = panes.home;
     var heroSlot = pane.querySelector('.home-hero');
     if (!heroSlot) {
@@ -1175,7 +1179,7 @@
 
   function renderShelves(lists) {
     var featured = heroResume.record ? heroResume.record.item : null;
-    var featuredKey = featured && JSON.stringify([!!heroResume.record, itemKey(featured), str(featured.workKey), lastPlaybackKey(featured)]);
+    var featuredKey = featured && JSON.stringify([!!heroResume.record, itemKey(featured), str(featured.historyWorkKey || featured.workKey), lastPlaybackKey(featured)]);
     var missingSource = heroResume.record && (sources.status === 'error' || sources.status === 'ready' && !sources.active);
     var catalogError = heroResume.record && (missingSource ? sources.error || '选择片单' : home.error);
     if (lists.homeItems === home.items && lists.shelfSignature === shelf.signature && lists.shelfError === shelf.error &&
@@ -1291,7 +1295,7 @@
   }
 
   function fetchedLabel(v) {
-    return v && v.stale ? '离线缓存' : '';
+    return v && v.stale ? '上次片单' : '';
   }
 
   function renderCategory(v) {
@@ -1634,9 +1638,7 @@
   }
 
   function openFeature(v, feature) {
-    if (feature.id === 'nas') {
-      openTab('nas');
-    } else if (feature.id === 'history' || feature.id === 'keep') {
+    if (feature.id === 'history' || feature.id === 'keep') {
       var library = page('library');
       library.section = feature.id;
       push(library);
@@ -1656,785 +1658,6 @@
     })) {
       remember(v);
       setMoreFeedback(v, '正在打开' + feature.label + '…');
-    }
-  }
-
-  /* ==================== UGREEN NAS (绿联 NAS) ==================== */
-
-  function initNasState(v) {
-    if (!v.nasMode) v.nasMode = 'hub';
-    if (!v.nasList) v.nasList = [];
-    if (!v.scanDevices) v.scanDevices = [];
-    if (!v.scanStatus) v.scanStatus = 'idle';
-    if (!v.browseStatus) v.browseStatus = 'idle';
-    if (!v.browsePath) v.browsePath = '';
-  }
-
-  function readNasList(v, done) {
-    initNasState(v);
-    v.nasLoaded = true;
-    v.nasLoading = true;
-    request('nasList', {}, function (data, error) {
-      v.nasLoading = false;
-      if (!error && data) {
-        v.nasList = array(data.list);
-        nasDevicesCache.loaded = true;
-        nasDevicesCache.list = v.nasList;
-        nasDevicesCache.defaultCacheNasId = str(data.defaultCacheNasId);
-      }
-      if (done) done(v.nasList, error);
-      if (view === v) show();
-    });
-  }
-
-  function stopNasCachePoll() {
-    if (nasCacheState.timer) {
-      clearTimeout(nasCacheState.timer);
-      nasCacheState.timer = 0;
-    }
-  }
-
-  function nasTasksSignature(data) {
-    return JSON.stringify([
-      Number(data && data.activeCount) || 0,
-      Number(data && data.completedCount) || 0,
-      array(data && data.tasks).map(function (t) {
-        return [t.id, t.status, t.progressPct, t.segmentsDone, t.segmentsTotal, t.downloadedText, t.speedText, t.error];
-      })
-    ]);
-  }
-
-  function formatNasTaskMeta(t) {
-    var statParts = [str(t.nasName), '/' + str(t.targetDir)];
-    if (t.segmentsTotal > 0) statParts.push('分片 ' + t.segmentsDone + '/' + t.segmentsTotal);
-    if (t.downloadedText) statParts.push(t.totalText ? (t.downloadedText + ' / ' + t.totalText) : t.downloadedText);
-    if (t.speedText && t.status === 'downloading') statParts.push(t.speedText);
-    if (t.status === 'downloading' || t.status === 'paused' || t.status === 'completed') statParts.push(str(t.progressPct) + '%');
-    return statParts.filter(Boolean).join(' · ');
-  }
-
-  function patchNasTasksInPlace(v) {
-    var pane = panes.nas;
-    var tasks = nasCacheState.tasks;
-    if (v.nasMode === 'tasks') {
-      var cards = pane.querySelectorAll('.nas-task-card[data-task-id]');
-      if (!tasks.length || cards.length !== tasks.length) return false;
-      for (var i = 0; i < tasks.length; i++) {
-        var t = tasks[i];
-        var box = cards[i];
-        if (box.getAttribute('data-task-id') !== str(t.id) ||
-            box.getAttribute('data-task-status') !== str(t.status) ||
-            box.getAttribute('data-task-error') !== str(t.error)) return false;
-      }
-      var hasClear = !!pane.querySelector('[data-key="nas-tasks-clear"]');
-      if (hasClear !== (nasCacheState.completedCount > 0)) return false;
-      for (var j = 0; j < tasks.length; j++) {
-        var task = tasks[j];
-        var metaEl = cards[j].querySelector('.nas-task-meta');
-        if (metaEl) text(metaEl, formatNasTaskMeta(task));
-        var fillEl = cards[j].querySelector('.nas-task-fill');
-        if (fillEl) {
-          var ratio = Math.max(0, Math.min(1, (Number(task.progressPct) || 0) / 100));
-          fillEl.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
-        }
-      }
-      return true;
-    }
-    if (v.nasMode === 'hub') {
-      var btn = pane.querySelector('[data-key="nas-tasks-btn"]');
-      if (btn) {
-        text(btn, nasCacheState.activeCount > 0
-          ? ('缓存任务 · ' + nasCacheState.activeCount + ' 进行中')
-          : (tasks.length ? ('缓存任务 (' + tasks.length + ')') : '缓存任务'));
-      }
-      var liveEl = pane.querySelector('.nas-live-text');
-      if (nasCacheState.activeCount > 0 && liveEl) {
-        var running = tasks.find(function (t) { return t.status === 'downloading' || t.status === 'resolving'; }) || tasks[0];
-        if (running) {
-          var liveText = str(running.title) + (running.episodeName && running.episodeName !== running.title ? ' · ' + running.episodeName : '')
-            + ' · ' + (running.segmentsTotal > 0 ? ('分片 ' + running.segmentsDone + '/' + running.segmentsTotal) : (running.progressPct + '%'))
-            + (running.speedText ? (' · ' + running.speedText) : '');
-          text(liveEl, liveText);
-          return true;
-        }
-      }
-      return nasCacheState.activeCount === 0 && !liveEl;
-    }
-    return false;
-  }
-
-  function readNasCacheTasks(v, silent) {
-    if (v) v.nasTasksLoaded = true;
-    request('nasCacheList', {}, function (data, error) {
-      if (error || !data) return;
-      var sig = nasTasksSignature(data);
-      var changed = sig !== nasCacheState.sig;
-      nasCacheState.sig = sig;
-      nasCacheState.tasks = array(data.tasks);
-      nasCacheState.activeCount = Number(data.activeCount) || 0;
-      nasCacheState.completedCount = Number(data.completedCount) || 0;
-      if (view === tabs.nas) {
-        if (changed && (!silent || tabs.nas.nasMode === 'tasks' || tabs.nas.nasMode === 'hub')) {
-          if (!silent || !patchNasTasksInPlace(tabs.nas)) {
-            var activeKey = document.activeElement && document.activeElement.getAttribute('data-key');
-            show(activeKey || '');
-          }
-        }
-        stopNasCachePoll();
-        if (nasCacheState.activeCount > 0 || tabs.nas.nasMode === 'tasks') {
-          nasCacheState.timer = setTimeout(function () {
-            if (view === tabs.nas && !document.hidden) readNasCacheTasks(tabs.nas, true);
-          }, nasCacheState.activeCount > 0 ? 1200 : 3000);
-        }
-      }
-    });
-  }
-
-  function openNasTasksView(returnMode) {
-    var v = tabs.nas;
-    initNasState(v);
-    v.nasReturnMode = returnMode || (v.nasMode === 'browse' ? 'browse' : 'hub');
-    v.nasMode = 'tasks';
-    v.focus = null;
-    if (modal) closeDrawer();
-    if (view !== v) {
-      openTab('nas', 'task-play:0');
-    } else {
-      show('task-play:0');
-    }
-    readNasCacheTasks(v, false);
-  }
-
-  function runNasCacheAction(v, action, taskId, preferredKey) {
-    request('nasCacheAction', { action: action, taskId: taskId || '' }, function (data, error) {
-      if (error) { toast(error); return; }
-      if (data) {
-        nasCacheState.sig = nasTasksSignature(data);
-        nasCacheState.tasks = array(data.tasks);
-        nasCacheState.activeCount = Number(data.activeCount) || 0;
-        nasCacheState.completedCount = Number(data.completedCount) || 0;
-      }
-      if (action === 'pause') toast('已暂停缓存任务');
-      else if (action === 'resume') toast('已恢复缓存任务');
-      else if (action === 'retry') toast('已重新加入缓存队列');
-      else if (action === 'cancel') toast('已取消缓存任务');
-      else if (action === 'cleardone') toast('已清除已完成记录');
-      if (view === v) show(preferredKey || 'nas-tasks-refresh');
-      if (nasCacheState.activeCount > 0) readNasCacheTasks(v, true);
-    });
-  }
-
-  function playNasCachedEntry(entry, fallbackTitle) {
-    if (!entry || !entry.nasId || !entry.relPath || openingPlay) return;
-    playStatus.textContent = '正在从绿联 NAS 本地秒播…';
-    playStatus.hidden = false;
-    openingPlay = { key: document.activeElement && document.activeElement.getAttribute('data-key') };
-    request('nasCachePlay', {
-      nasId: str(entry.nasId),
-      targetDir: str(entry.targetDir),
-      relPath: str(entry.relPath),
-      title: str(entry.title || fallbackTitle),
-      episodeName: str(entry.episodeName)
-    }, function (_, error) {
-      playStatus.hidden = true;
-      playStatus.textContent = '正在打开播放器…';
-      openingPlay = null;
-      if (error) {
-        toast(error);
-        if (view.kind === 'detail') lookupDetailNasCache(view);
-      }
-    });
-  }
-
-  function scanNasLan(v) {
-    initNasState(v);
-    if (v.scanStatus === 'scanning') return;
-    v.scanStatus = 'scanning';
-    v.scanError = '';
-    if (view === v) show('nas-scan');
-    request('nasScan', {}, function (data, error) {
-      if (error) {
-        v.scanStatus = 'error';
-        v.scanError = error;
-      } else {
-        v.scanStatus = 'ready';
-        v.scanLocalIp = str(data && data.localIp);
-        v.scanDevices = array(data && data.devices);
-      }
-      if (view === v) show(v.scanDevices.length ? 'nas-scan:0' : 'nas-scan');
-    });
-  }
-
-  function emptyNasForm(prefill) {
-    prefill = prefill || {};
-    var protocol = prefill.protocol === 'smb' ? 'smb' : 'webdav';
-    var https = protocol === 'webdav' && prefill.https === true;
-    var port = prefill.port ? String(prefill.port) : (protocol === 'smb' ? '445' : (https ? '5006' : '5005'));
-    return {
-      id: str(prefill.id),
-      name: str(prefill.name),
-      protocol: protocol,
-      https: https,
-      host: str(prefill.host),
-      port: port,
-      share: str(prefill.share),
-      basePath: str(prefill.basePath),
-      cacheDir: str(prefill.cacheDir) || 'TVPro缓存',
-      username: str(prefill.username),
-      password: '',
-      hasPassword: prefill.hasPassword === true
-    };
-  }
-
-  function openNasForm(v, prefill, returnMode) {
-    initNasState(v);
-    v.nasReturnMode = returnMode || 'hub';
-    v.nasForm = emptyNasForm(prefill);
-    v.nasFormBusy = false;
-    v.nasFormMsg = '';
-    v.nasFormError = '';
-    v.nasMode = 'form';
-    show('nas-field-host');
-  }
-
-  function nasFormPayload(form) {
-    return {
-      id: str(form.id),
-      name: str(form.name).trim(),
-      protocol: form.protocol === 'smb' ? 'smb' : 'webdav',
-      https: form.protocol === 'webdav' && form.https === true,
-      host: str(form.host).trim(),
-      port: str(form.port).trim(),
-      share: str(form.share).trim(),
-      basePath: str(form.basePath).trim(),
-      cacheDir: str(form.cacheDir).trim() || 'TVPro缓存',
-      username: str(form.username).trim(),
-      password: str(form.password),
-      keepPassword: true
-    };
-  }
-
-  function testNasForm(v) {
-    if (!v.nasForm || v.nasFormBusy) return;
-    v.nasFormBusy = true;
-    v.nasFormMsg = '正在测试绿联 NAS 连接…';
-    v.nasFormError = '';
-    show('nas-test');
-    request('nasTest', nasFormPayload(v.nasForm), function (data, error) {
-      v.nasFormBusy = false;
-      if (error) {
-        v.nasFormMsg = '';
-        v.nasFormError = error;
-      } else {
-        v.nasFormError = '';
-        v.nasFormMsg = str(data && data.message) || '连接成功';
-      }
-      if (view === v) show('nas-save');
-    });
-  }
-
-  function testNasWriteForm(v) {
-    if (!v.nasForm || v.nasFormBusy) return;
-    v.nasFormBusy = true;
-    v.nasFormMsg = '正在测试绿联 NAS 缓存目录写入权限…';
-    v.nasFormError = '';
-    show('nas-test-write');
-    request('nasTestWrite', nasFormPayload(v.nasForm), function (data, error) {
-      v.nasFormBusy = false;
-      if (error) {
-        v.nasFormMsg = '';
-        v.nasFormError = error;
-      } else {
-        v.nasFormError = '';
-        v.nasFormMsg = str(data && data.message) || '写入权限正常';
-      }
-      if (view === v) show('nas-save');
-    });
-  }
-
-  function saveNasForm(v) {
-    if (!v.nasForm || v.nasFormBusy) return;
-    v.nasFormBusy = true;
-    v.nasFormMsg = '正在验证并保存绿联 NAS…';
-    v.nasFormError = '';
-    show('nas-save');
-    var payload = nasFormPayload(v.nasForm);
-    payload.verify = true;
-    request('nasSave', payload, function (data, error) {
-      v.nasFormBusy = false;
-      if (error) {
-        v.nasFormMsg = '';
-        v.nasFormError = error;
-        if (view === v) show('nas-save');
-        return;
-      }
-      v.nasList = array(data && data.list);
-      nasDevicesCache.loaded = true;
-      nasDevicesCache.list = v.nasList;
-      nasDevicesCache.defaultCacheNasId = str(data && data.defaultCacheNasId);
-      var saved = data && data.saved;
-      toast('已保存并连接「' + str(saved && saved.name || '绿联 NAS') + '」');
-      if (saved && saved.id) browseNas(v, str(saved.id), '');
-      else { v.nasMode = 'hub'; if (view === v) show(); }
-    });
-  }
-
-  function deleteNasConfig(v, id, name) {
-    request('nasDelete', { id: id }, function (data, error) {
-      if (error) { toast(error); return; }
-      v.nasList = array(data && data.list);
-      nasDevicesCache.loaded = true;
-      nasDevicesCache.list = v.nasList;
-      nasDevicesCache.defaultCacheNasId = str(data && data.defaultCacheNasId);
-      if (v.activeNasId === id) {
-        v.activeNasId = '';
-        v.browseData = null;
-        v.nasMode = 'hub';
-      }
-      toast('已移除「' + (name || '绿联 NAS') + '」');
-      if (view === v) show('nas-scan');
-    });
-  }
-
-  function browseNas(v, nasId, path, forceRefresh) {
-    initNasState(v);
-    var ticket = v.nasBrowseTicket = (v.nasBrowseTicket || 0) + 1;
-    v.nasMode = 'browse';
-    v.activeNasId = nasId;
-    v.browsePath = str(path);
-    v.browseStatus = 'loading';
-    v.browseError = '';
-    if (view === v) show();
-    request('nasBrowse', { id: nasId, path: v.browsePath, refresh: !!forceRefresh }, function (data, error) {
-      if (ticket !== v.nasBrowseTicket) return;
-      if (error) {
-        v.browseStatus = 'error';
-        v.browseError = error;
-      } else {
-        v.browseStatus = 'ready';
-        v.browseData = data;
-        v.browsePath = str(data && data.path);
-      }
-      if (view === v) show(v.browseStatus === 'ready' ? (
-        array(data && data.folders).length ? 'nas-dir:0' :
-        array(data && data.videos).length ? 'nas-vid:0' : 'nas-refresh'
-      ) : 'nas-refresh');
-    });
-  }
-
-  function playNasItem(v, item) {
-    if (!v.activeNasId || !item || !item.path) return;
-    if (openingPlay) return;
-    playStatus.textContent = '正在连接绿联 NAS 打开播放器…';
-    playStatus.hidden = false;
-    openingPlay = { key: document.activeElement && document.activeElement.getAttribute('data-key') };
-    request('nasPlay', { id: v.activeNasId, folderPath: v.browsePath || '', path: item.path }, function (_, error) {
-      playStatus.hidden = true;
-      playStatus.textContent = '正在打开播放器…';
-      openingPlay = null;
-      if (error) toast(error);
-    });
-  }
-
-  function nasSvg(pathD) {
-    var icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    icon.setAttribute('viewBox', '0 0 24 24');
-    icon.setAttribute('aria-hidden', 'true');
-    var path = document.createElementNS(icon.namespaceURI, 'path');
-    path.setAttribute('d', pathD);
-    icon.appendChild(path);
-    return icon;
-  }
-
-  function renderNas(v) {
-    initNasState(v);
-    var pane = panes.nas;
-    pane.textContent = '';
-    var body = append(pane, 'div', 'page');
-
-    if (v.nasMode === 'form' && v.nasForm) {
-      var form = v.nasForm;
-      var fHead = append(body, 'div', 'nas-head');
-      var fCopy = append(fHead, 'div', 'nas-head-copy');
-      append(fCopy, 'h1', 'page-title', form.id ? '编辑绿联 NAS' : '添加绿联 NAS');
-      append(fCopy, 'p', 'nas-subtitle', '支持绿联 UGOS Pro / UGOS 本地局域网 WebDAV（5005 / 5006）与 SMB（445）直连');
-      var fTopActions = row(fHead, 'nas-head-actions');
-      button(fTopActions, 'nas-form-back', '返回', 'pill chip', function () {
-        v.nasMode = v.nasReturnMode || 'hub';
-        show();
-      });
-
-      var panel = append(body, 'section', 'nas-form-panel');
-      append(panel, 'div', 'eyebrow', '连接协议');
-      var protoRow = row(panel, 'nas-proto-row');
-      [
-        ['webdav-http', 'WebDAV (HTTP 5005)', 'webdav', false, '5005'],
-        ['webdav-https', 'WebDAV HTTPS (5006)', 'webdav', true, '5006'],
-        ['smb', 'SMB (445)', 'smb', false, '445']
-      ].forEach(function (spec) {
-        var active = form.protocol === spec[2] && (spec[2] === 'smb' || form.https === spec[3]);
-        selectMark(button(protoRow, 'nas-proto:' + spec[0], spec[1], 'chip', function () {
-          var prevDefault = form.protocol === 'smb' ? '445' : (form.https ? '5006' : '5005');
-          form.protocol = spec[2];
-          form.https = spec[3];
-          if (!form.port || form.port === prevDefault) form.port = spec[4];
-          show('nas-proto:' + spec[0]);
-        }), active);
-      });
-
-      var grid = row(panel, 'nas-form-grid');
-      grid.dataset.cols = '2';
-
-      function addInput(key, labelText, fieldName, placeholder, type) {
-        var box = append(grid, 'div', 'nas-field-box');
-        append(box, 'label', '', labelText);
-        var inp = append(box, 'input', 'field');
-        inp.setAttribute('data-key', key);
-        inp.type = type || 'text';
-        inp.autocomplete = 'off';
-        inp.placeholder = placeholder;
-        inp.value = str(form[fieldName]);
-        inp.oninput = function () { form[fieldName] = inp.value; };
-        return inp;
-      }
-
-      addInput('nas-field-host', '局域网 IP 地址', 'host', '例如：192.168.1.88', 'text');
-      addInput('nas-field-port', '端口', 'port', form.protocol === 'smb' ? '445' : (form.https ? '5006' : '5005'), 'text');
-      addInput('nas-field-name', '显示名称（可选）', 'name', '例如：客厅绿联 NAS', 'text');
-      if (form.protocol === 'smb') {
-        addInput('nas-field-share', '共享文件夹名（必填）', 'share', '例如：Video / Media / home', 'text');
-      } else {
-        addInput('nas-field-base', '起始目录（可选，留空浏览全部）', 'basePath', '例如：/Video 或留空', 'text');
-      }
-      addInput('nas-field-user', '绿联账号（用户名）', 'username', 'UGOS 用户名', 'text');
-      addInput('nas-field-pass', form.hasPassword ? '密码（留空保持原密码）' : '密码', 'password', form.hasPassword ? '已保存，留空不变' : 'UGOS 密码', 'password');
-      addInput('nas-field-cache-dir', '默认缓存目录（直写 NAS，不占电视空间）', 'cacheDir', 'TVPro缓存', 'text');
-
-      if (form.protocol === 'smb') {
-        var presets = row(panel, 'nas-share-presets');
-        ['Video', 'Movies', 'Media', 'home', '影视'].forEach(function (shareName) {
-          button(presets, 'nas-share:' + shareName, shareName, 'chip', function () {
-            form.share = shareName;
-            var elShare = panel.querySelector('[data-key="nas-field-share"]');
-            if (elShare) elShare.value = shareName;
-            toast('已填入共享文件夹：' + shareName);
-          });
-        });
-      }
-
-      var formActions = row(panel, 'actions');
-      var testBtn = button(formActions, 'nas-test', v.nasFormBusy ? '测试中…' : '测试连接', 'pill', function () { testNasForm(v); });
-      testBtn.disabled = !!v.nasFormBusy;
-      var writeBtn = button(formActions, 'nas-test-write', v.nasFormBusy ? '检测中…' : '测试写入权限', 'pill', function () { testNasWriteForm(v); });
-      writeBtn.disabled = !!v.nasFormBusy;
-      var saveBtn = button(formActions, 'nas-save', v.nasFormBusy ? '验证中…' : '保存并连接', 'pill primary', function () { saveNasForm(v); });
-      saveBtn.disabled = !!v.nasFormBusy;
-      button(formActions, 'nas-cancel', '取消', 'pill', function () {
-        v.nasMode = v.nasReturnMode || 'hub';
-        show();
-      });
-
-      if (v.nasFormMsg) append(panel, 'p', 'notice-inline', v.nasFormMsg);
-      if (v.nasFormError) append(panel, 'p', 'notice-inline', v.nasFormError).setAttribute('role', 'alert');
-
-      append(panel, 'div', 'nas-tip',
-        '绿联 NAS 开启提示：在 UGOS Pro / UGOS 中打开「控制面板 → 文件服务」，启用 WebDAV（端口 5005 / HTTPS 5006）或 SMB（端口 445，支持断点续传），并为当前账号授予共享文件夹的读写权限。缓存视频全程直接写入 NAS，不占用电视本地存储。');
-      return;
-    }
-
-    if (v.nasMode === 'tasks') {
-      var tHead = append(body, 'div', 'nas-head');
-      var tCopy = append(tHead, 'div', 'nas-head-copy');
-      append(tCopy, 'h1', 'page-title', 'NAS 缓存任务');
-      append(tCopy, 'p', 'nas-subtitle', '所有视频全程直接流式写入绿联 NAS，不占用电视本地空间 · 已缓存影片可在详情页本地秒播');
-      var tActions = row(tHead, 'nas-head-actions');
-      button(tActions, 'nas-tasks-refresh', '刷新状态', 'pill chip', function () { readNasCacheTasks(v, false); });
-      if (nasCacheState.completedCount > 0) {
-        button(tActions, 'nas-tasks-clear', '清除已完成', 'pill chip', function () { runNasCacheAction(v, 'cleardone', '', 'nas-tasks-back'); });
-      }
-      button(tActions, 'nas-tasks-back', '返回绿联 NAS', 'pill primary', function () {
-        v.nasMode = v.nasReturnMode || 'hub';
-        show();
-      });
-
-      var tasks = nasCacheState.tasks;
-      if (!tasks.length) {
-        stateBlock(body, '暂无 NAS 缓存任务',
-          '进入任意影片详情页，点击「缓存至 NAS」即可选择单集或批量缓存到绿联 NAS；缓存完成后，再次打开影片详情将自动显示「NAS 本地秒播」。');
-        return;
-      }
-
-      var statusLabels = {
-        queued: '排队中',
-        resolving: '解析地址中',
-        downloading: '直写 NAS 中',
-        paused: '已暂停',
-        completed: '已缓存至 NAS',
-        failed: '缓存失败',
-        cancelled: '已取消'
-      };
-      var listWrap = append(body, 'div', 'nas-task-list');
-      tasks.forEach(function (t, idx) {
-        var cardBox = append(listWrap, 'div', 'nas-task-card is-' + str(t.status));
-        cardBox.setAttribute('data-task-id', str(t.id));
-        cardBox.setAttribute('data-task-status', str(t.status));
-        cardBox.setAttribute('data-task-error', str(t.error));
-        var topRow = append(cardBox, 'div', 'nas-task-top');
-        var titleWrap = append(topRow, 'div', 'nas-task-title-wrap');
-        var label = str(t.title) + (t.episodeName && t.episodeName !== t.title ? ' · ' + str(t.episodeName) : '');
-        append(titleWrap, 'span', 'nas-task-title single-line', label || '未命名任务');
-        var pills = append(topRow, 'div', 'nas-task-pills');
-        if (t.streamType === 'hls') append(pills, 'span', 'nas-pill', 'HLS');
-        else if (t.streamType === 'direct') append(pills, 'span', 'nas-pill', '直连');
-        var stClass = t.status === 'completed' || t.status === 'downloading' ? 'nas-pill ugreen' : (t.status === 'failed' ? 'nas-pill is-err' : 'nas-pill');
-        append(pills, 'span', stClass, statusLabels[t.status] || str(t.status));
-
-        append(cardBox, 'p', 'nas-task-meta single-line', formatNasTaskMeta(t));
-
-        var track = append(cardBox, 'div', 'nas-task-progress');
-        var fill = append(track, 'b', 'nas-task-fill');
-        var ratio = Math.max(0, Math.min(1, (Number(t.progressPct) || 0) / 100));
-        fill.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
-
-        if (t.error) {
-          append(cardBox, 'p', 'nas-task-error', str(t.error));
-        }
-
-        var actRow = row(cardBox, 'nas-task-actions');
-        if (t.status === 'downloading' || t.status === 'resolving' || t.status === 'queued') {
-          button(actRow, 'task-pause:' + idx, '暂停', 'chip', function () { runNasCacheAction(v, 'pause', t.id, 'task-resume:' + idx); });
-          button(actRow, 'task-cancel:' + idx, '取消', 'chip', function () { runNasCacheAction(v, 'cancel', t.id, 'task-retry:' + idx); });
-        } else if (t.status === 'paused') {
-          button(actRow, 'task-resume:' + idx, '继续缓存', 'chip primary', function () { runNasCacheAction(v, 'resume', t.id, 'task-pause:' + idx); });
-          button(actRow, 'task-cancel:' + idx, '取消', 'chip', function () { runNasCacheAction(v, 'cancel', t.id, 'task-remove:' + idx); });
-        } else if (t.status === 'completed') {
-          button(actRow, 'task-play:' + idx, '▶ 立即播放', 'chip primary', function () {
-            playNasCachedEntry({
-              nasId: t.nasId,
-              targetDir: t.targetDir,
-              relPath: t.targetRelPath,
-              title: t.title,
-              episodeName: t.episodeName
-            }, t.title);
-          });
-          button(actRow, 'task-remove:' + idx, '清除记录', 'chip', function () { runNasCacheAction(v, 'remove', t.id, 'nas-tasks-back'); });
-        } else {
-          button(actRow, 'task-retry:' + idx, '重试', 'chip primary', function () { runNasCacheAction(v, 'retry', t.id, 'task-pause:' + idx); });
-          button(actRow, 'task-remove:' + idx, '删除记录', 'chip', function () { runNasCacheAction(v, 'remove', t.id, 'nas-tasks-back'); });
-        }
-      });
-      return;
-    }
-
-    if (v.nasMode === 'browse') {
-      var activeCfg = v.nasList.find(function (c) { return c.id === v.activeNasId; }) || (v.browseData && v.browseData.nas);
-      var bHead = append(body, 'div', 'nas-head');
-      var bCopy = append(bHead, 'div', 'nas-head-copy');
-      append(bCopy, 'h1', 'page-title', activeCfg ? str(activeCfg.name) : '绿联 NAS');
-      append(bCopy, 'p', 'nas-subtitle', activeCfg
-        ? (str(activeCfg.protocolLabel) + ' · ' + str(activeCfg.host) + ':' + str(activeCfg.port) + (activeCfg.share ? ' · /' + activeCfg.share : ''))
-        : '本地局域网直连');
-      var bActions = row(bHead, 'nas-head-actions');
-      if (v.browsePath) {
-        button(bActions, 'nas-back-up', '返回上一级', 'pill primary', function () {
-          browseNas(v, v.activeNasId, str(v.browseData && v.browseData.parentPath));
-        });
-      }
-      button(bActions, 'nas-refresh', '刷新目录', 'pill chip', function () {
-        browseNas(v, v.activeNasId, v.browsePath || '', true);
-      });
-      if (activeCfg) {
-        button(bActions, 'nas-edit-active', '编辑连接', 'pill chip', function () {
-          openNasForm(v, activeCfg, 'browse');
-        });
-      }
-      button(bActions, 'nas-tasks-btn', nasCacheState.activeCount > 0
-        ? ('缓存任务 · ' + nasCacheState.activeCount + ' 进行中')
-        : (nasCacheState.tasks.length ? ('缓存任务 (' + nasCacheState.tasks.length + ')') : '缓存任务'),
-        'pill chip', function () { openNasTasksView('browse'); });
-      button(bActions, 'nas-hub', '切换 / 管理 NAS', 'pill chip', function () {
-        v.nasMode = 'hub';
-        show('nas-open:0');
-      });
-
-      var crumb = append(body, 'div', 'nas-breadcrumb');
-      append(crumb, 'strong', '', activeCfg ? str(activeCfg.name) : '绿联 NAS');
-      append(crumb, 'span', '', ' / ' + (v.browsePath || '根目录'));
-
-      if (v.browseStatus === 'loading') {
-        stateBlock(body, '正在读取绿联 NAS 目录…', '局域网直连中，请稍候。', true);
-        return;
-      }
-      if (v.browseStatus === 'error') {
-        var errBox = stateBlock(body, '无法读取目录', v.browseError || '请检查绿联 NAS 是否在线。');
-        var errActs = row(errBox, 'actions');
-        button(errActs, 'nas-retry', '重试', 'pill primary', function () { browseNas(v, v.activeNasId, v.browsePath || '', true); });
-        if (activeCfg) button(errActs, 'nas-retry-edit', '修改配置', 'pill', function () { openNasForm(v, activeCfg, 'browse'); });
-        return;
-      }
-
-      var folders = array(v.browseData && v.browseData.folders);
-      var videos = array(v.browseData && v.browseData.videos);
-
-      if (!folders.length && !videos.length) {
-        stateBlock(body, '此目录下暂无文件夹或视频', '支持 MP4 / MKV / MOV / TS / AVI / WebM 等常见影音格式，同目录海报与外挂字幕会自动匹配。');
-        return;
-      }
-
-      if (folders.length) {
-        var fSec = append(body, 'section', 'nas-section');
-        var fSecHead = append(fSec, 'div', 'nas-section-head');
-        append(fSecHead, 'h2', '', '文件夹');
-        append(fSecHead, 'span', 'quiet', folders.length + ' 项');
-        var dirGrid = row(fSec, 'nas-grid');
-        dirGrid.dataset.cols = '3';
-        folders.forEach(function (dir, idx) {
-          var cardEl = button(dirGrid, 'nas-dir:' + idx, '', 'nas-folder', function () {
-            browseNas(v, v.activeNasId, dir.path);
-          });
-          cardEl.appendChild(nasSvg('M3 6a2 2 0 0 1 2-2h4.4l2 2.4H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'));
-          var fBody = append(cardEl, 'div', 'nas-folder-body');
-          append(fBody, 'span', 'nas-card-title single-line', str(dir.name));
-          if (dir.modified) append(fBody, 'span', 'nas-card-meta single-line', str(dir.modified));
-        });
-      }
-
-      if (videos.length) {
-        var vSec = append(body, 'section', 'nas-section');
-        var vSecHead = append(vSec, 'div', 'nas-section-head');
-        append(vSecHead, 'h2', '', '视频');
-        append(vSecHead, 'span', 'quiet', videos.length + ' 个文件');
-        var vidGrid = row(vSec, 'nas-video-grid');
-        vidGrid.dataset.cols = '4';
-        videos.forEach(function (vid, idx) {
-          var cardEl = button(vidGrid, 'nas-vid:' + idx, '', 'card nas-video-card', function () {
-            playNasItem(v, vid);
-          });
-          var art = append(cardEl, 'span', 'art');
-          if (vid.poster) {
-            image(art, [vid.poster], idx < 8);
-          } else {
-            var ph = append(art, 'span', 'nas-placeholder');
-            ph.appendChild(nasSvg('M4 6h16v12H4z M10 9.5l5 2.5-5 2.5z'));
-            append(ph, 'span', 'quiet', str(vid.ext || 'VIDEO'));
-          }
-          if (vid.sizeText) append(art, 'span', 'badge', vid.sizeText);
-          if (vid.progressPct > 0) {
-            var prog = append(art, 'span', 'progress');
-            append(prog, 'b').style.width = vid.progressPct + '%';
-          }
-          append(cardEl, 'span', 'card-title single-line', str(vid.displayName || vid.name));
-          var badges = array(vid.badges);
-          var subs = array(vid.subs);
-          if (badges.length || subs.length || vid.progressPct > 0) {
-            var bWrap = append(cardEl, 'span', 'nas-badges');
-            if (vid.progressPct > 0) append(bWrap, 'span', 'nas-pill ugreen', '已看 ' + vid.progressPct + '%');
-            badges.slice(0, 3).forEach(function (b) { append(bWrap, 'span', 'nas-pill', b); });
-            if (subs.length) append(bWrap, 'span', 'nas-pill ugreen', '外挂字幕');
-          }
-        });
-      }
-      return;
-    }
-
-    /* Hub view */
-    var head = append(body, 'div', 'nas-head');
-    var copy = append(head, 'div', 'nas-head-copy');
-    append(copy, 'h1', 'page-title', '绿联 NAS');
-    append(copy, 'p', 'nas-subtitle', '局域网原盘直连 · 自动匹配海报与外挂字幕 · 支持 WebDAV 与 SMB');
-    var headActions = row(head, 'nas-head-actions');
-    var scanBtn = button(headActions, 'nas-scan', v.scanStatus === 'scanning' ? '正在扫描局域网…' : '扫描局域网绿联 NAS', 'pill primary', function () {
-      scanNasLan(v);
-    });
-    scanBtn.disabled = v.scanStatus === 'scanning';
-    button(headActions, 'nas-tasks-btn', nasCacheState.activeCount > 0
-      ? ('缓存任务 · ' + nasCacheState.activeCount + ' 进行中')
-      : (nasCacheState.tasks.length ? ('缓存任务 (' + nasCacheState.tasks.length + ')') : '缓存任务'),
-      'pill', function () { openNasTasksView('hub'); });
-    button(headActions, 'nas-add', '＋ 手动添加连接', 'pill', function () { openNasForm(v, {}, 'hub'); });
-
-    if (nasCacheState.activeCount > 0) {
-      var running = nasCacheState.tasks.find(function (t) { return t.status === 'downloading' || t.status === 'resolving'; }) || nasCacheState.tasks[0];
-      if (running) {
-        var liveBar = row(body, 'nas-live-banner-row');
-        var liveBtn = button(liveBar, 'nas-live-banner', '', 'nas-live-banner', function () { openNasTasksView('hub'); });
-        append(liveBtn, 'span', 'nas-pill ugreen', '正在直写 NAS');
-        var liveText = str(running.title) + (running.episodeName && running.episodeName !== running.title ? ' · ' + running.episodeName : '')
-          + ' · ' + (running.segmentsTotal > 0 ? ('分片 ' + running.segmentsDone + '/' + running.segmentsTotal) : (running.progressPct + '%'))
-          + (running.speedText ? (' · ' + running.speedText) : '');
-        append(liveBtn, 'span', 'nas-live-text single-line', liveText);
-        append(liveBtn, 'small', '', '查看全部任务 →');
-      }
-    }
-
-    if (v.nasList.length) {
-      var savedSec = append(body, 'section', 'nas-section');
-      var savedHead = append(savedSec, 'div', 'nas-section-head');
-      append(savedHead, 'h2', '', '已保存的绿联 NAS');
-      append(savedHead, 'span', 'quiet', v.nasList.length + ' 台设备');
-      var savedGrid = row(savedSec, 'nas-grid');
-      savedGrid.dataset.cols = '3';
-      v.nasList.forEach(function (cfg, idx) {
-        var box = button(savedGrid, 'nas-open:' + idx, '', 'nas-card', function () {
-          browseNas(v, cfg.id, '');
-        });
-        var top = append(box, 'div', 'nas-card-top');
-        append(top, 'span', 'nas-card-title single-line', str(cfg.name));
-        append(top, 'span', 'nas-pill ugreen', str(cfg.protocolLabel));
-        append(box, 'span', 'nas-card-meta single-line',
-          str(cfg.host) + ':' + str(cfg.port) + (cfg.share ? ' · 共享 /' + cfg.share : (cfg.basePath ? ' · /' + cfg.basePath : ' · 全部共享目录')));
-        var metaBadges = append(box, 'div', 'nas-badges');
-        if (cfg.username) append(metaBadges, 'span', 'nas-pill', '账号 ' + cfg.username);
-        append(metaBadges, 'span', 'nas-pill', '点击浏览目录');
-      });
-
-      var manageRow = row(savedSec, 'nas-card-actions');
-      v.nasList.forEach(function (cfg, idx) {
-        button(manageRow, 'nas-edit:' + idx, '编辑 · ' + str(cfg.name), 'chip', function () {
-          openNasForm(v, cfg, 'hub');
-        });
-        button(manageRow, 'nas-del:' + idx, '移除 · ' + str(cfg.name), 'chip', function () {
-          deleteNasConfig(v, cfg.id, cfg.name);
-        });
-      });
-    }
-
-    if (v.scanStatus === 'scanning') {
-      stateBlock(body, '正在扫描当前局域网…', '正在探测 5005 / 5006 (WebDAV)、445 (SMB) 与 9999 (UGOS Pro) 端口。', true);
-    } else if (v.scanStatus === 'error') {
-      stateBlock(body, '局域网扫描失败', v.scanError || '请检查 Wi-Fi / 以太网连接后重试，或点击右上角手动输入绿联 NAS IP。');
-    } else if (v.scanStatus === 'ready') {
-      var scanSec = append(body, 'section', 'nas-section');
-      var scanHead = append(scanSec, 'div', 'nas-section-head');
-      append(scanHead, 'h2', '', '局域网发现的设备');
-      append(scanHead, 'span', 'quiet', v.scanLocalIp ? '本机 IP ' + v.scanLocalIp : '');
-      if (!v.scanDevices.length) {
-        stateBlock(scanSec, '未自动发现开启 WebDAV / SMB 的设备',
-          '请确认绿联 NAS 与电视在同一局域网，并在「控制面板 → 文件服务」中开启 WebDAV (5005) 或 SMB (445)，也可点击「手动添加连接」输入 IP。');
-      } else {
-        var scanGrid = row(scanSec, 'nas-grid');
-        scanGrid.dataset.cols = '3';
-        v.scanDevices.forEach(function (dev, idx) {
-          var cardEl = button(scanGrid, 'nas-scan:' + idx, '', 'nas-card', function () {
-            openNasForm(v, {
-              name: dev.ugreen ? '绿联 NAS · ' + dev.ip : '绿联 NAS · ' + dev.ip,
-              host: dev.ip,
-              protocol: dev.preferredProtocol,
-              https: dev.preferredHttps === true,
-              port: dev.preferredPort
-            }, 'hub');
-          });
-          var top = append(cardEl, 'div', 'nas-card-top');
-          append(top, 'span', 'nas-card-title single-line', str(dev.name || dev.ip));
-          if (dev.ugreen) append(top, 'span', 'nas-pill ugreen', '绿联 UGOS');
-          append(cardEl, 'span', 'nas-card-meta', 'IP: ' + str(dev.ip));
-          var protos = append(cardEl, 'div', 'nas-badges');
-          array(dev.protocols).forEach(function (p) { append(protos, 'span', 'nas-pill', p); });
-        });
-      }
-    } else if (!v.nasList.length) {
-      stateBlock(body, '直连你的绿联 NAS 私人影院',
-        '在绿联 NAS（UGOS Pro / UGOS）中打开「控制面板 → 文件服务」，启用 WebDAV（端口 5005 / HTTPS 5006）或 SMB（端口 445），点击上方「扫描局域网绿联 NAS」或「手动添加连接」即可原画直连播放 4K HDR 视频与外挂字幕。');
     }
   }
 
@@ -2481,7 +1704,7 @@
     live: '直播源管理',
     accounts: '网盘账号',
     appearance: '外观与主题色',
-    advanced: '版本、缓存与高级设置'
+    advanced: '版本与高级设置'
   };
 
   function readLiveSources(v) {
@@ -2604,49 +1827,6 @@
     });
   }
 
-  function cacheSize(data) {
-    return data && Number.isSafeInteger(data.bytes) && data.bytes >= 0 ? data.bytes : null;
-  }
-
-  function readCache(v) {
-    var ticket = v.cacheTicket = (v.cacheTicket || 0) + 1;
-    v.cacheStatus = 'loading';
-    v.cacheError = '';
-    request('cacheInfo', {}, function (data, error) {
-      if (ticket !== v.cacheTicket) return;
-      v.cacheBytes = error ? null : cacheSize(data);
-      v.cacheStatus = v.cacheBytes === null ? 'error' : 'ready';
-      v.cacheError = v.cacheBytes === null ? error || '暂时无法读取缓存大小' : '';
-      if (view === v && v.section === 'advanced') show();
-    });
-  }
-
-  function clearCache(v) {
-    if (v.clearing || !v.confirmCache) return;
-    v.confirmCache = false;
-    v.clearing = true;
-    ++v.cacheTicket;
-    v.cacheAck = '';
-    show('cache-clear');
-    request('cacheClear', {}, function (data, error) {
-      v.clearing = false;
-      var remaining = error ? null : cacheSize(data);
-      v.cacheAck = error || (remaining > 0 ? '清理后仍占用 ' + formatBytes(remaining) : remaining === 0 ? '缓存已清空' : '清理已完成');
-      v.cacheFailed = !!error;
-      if (remaining !== null) { v.cacheBytes = remaining; v.cacheStatus = 'ready'; v.cacheError = ''; }
-      else readCache(v);
-      if (view === v && v.section === 'advanced') show();
-      else toast(v.cacheAck);
-    });
-  }
-
-  function formatBytes(bytes) {
-    if (bytes < 1024) return bytes + ' B';
-    var n = bytes, units = ['B','KB','MB','GB','TB'], i = 0;
-    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-    return Number(n.toFixed(1)) + ' ' + units[i];
-  }
-
   function palette(parent, key, selected, inherit, change) {
     var options = scrolling(row(parent, 'settings-options rail'), key, 'x');
     if (inherit) selectMark(button(options, key + ':auto', '跟随全局', 'chip', function () { change(''); }), !selected);
@@ -2704,7 +1884,7 @@
       layout.sectionButtons = Object.keys(settingsSections).map(function (key) {
         var b = button(rail, 'settings:' + key, settingsSections[key], 'group', function () {
           if (v.section === key) return;
-          v.section = key; v.confirmCache = false; layout.pane.scrollTop = 0; show('settings:' + key);
+          v.section = key; layout.pane.scrollTop = 0; show('settings:' + key);
           window.TVProUI.reveal(layout.pane);
         });
         b.sectionKey = key;
@@ -2808,21 +1988,6 @@
       append(versionGroup, 'h2', 'settings-label', 'TVPro 版本');
       append(versionGroup, 'p', 'quiet settings-note installed-version', installedLabel());
       button(row(versionGroup, 'actions'), 'check-update', '检查更新', 'pill', function () { openRelease(true); }).setAttribute('aria-haspopup', 'dialog');
-      var cacheGroup = append(pane, 'section', 'settings-group');
-      append(cacheGroup, 'h2', 'settings-label', '片单缓存');
-      busy(append(cacheGroup, 'p', 'quiet settings-note', v.cacheError || (v.cacheBytes == null ? '正在读取缓存大小…' : '已占用 ' + formatBytes(v.cacheBytes))), v.cacheStatus === 'loading');
-      actions = row(cacheGroup, 'actions');
-      button(actions, 'cache-clear', v.clearing ? '正在清理…' : '清理缓存', 'chip', function () {
-        if (!v.clearing) { v.confirmCache = true; show('cache-cancel'); window.TVProUI.reveal(pane.querySelector('.state')); }
-      }).setAttribute('aria-disabled', String(!!v.clearing));
-      if (v.cacheError) button(actions, 'cache-retry', '重新读取', 'chip', function () { readCache(v); show(); });
-      if (v.confirmCache) {
-        var confirm = stateBlock(cacheGroup, '清理片单缓存？', '播放历史、收藏、追剧和网盘账号会保留。');
-        actions = row(confirm, 'actions');
-        button(actions, 'cache-cancel', '取消', 'chip', function () { v.confirmCache = false; show('cache-clear'); });
-        button(actions, 'cache-confirm', '确认清理', 'chip', function () { clearCache(v); });
-      }
-      if (v.cacheAck) append(cacheGroup, 'p', v.cacheFailed ? 'notice-inline' : 'quiet settings-note', v.cacheAck).setAttribute('role', 'status');
       var nativeGroup = append(pane, 'section', 'settings-group');
       append(nativeGroup, 'h2', 'settings-label', '高级设置');
       button(row(nativeGroup, 'actions'), 'settings-native', '打开原生设置', 'pill', function () { openNative('openFeature', { feature: 'settings' }); });
@@ -2975,7 +2140,7 @@
     request('detailExpand', { searchId: run.id }, function (data, error) {
       if (detailRun !== run) return;
       run.expanding = false;
-      if (error) { toast(error); renderDiscovery(v); return; }
+      if (error) { run.error = error; run.done = true; toast(error); renderDiscovery(v); return; }
       run.deferred = Number(data.deferred) || 0;
       run.total = Number(data.total) || run.total;
       run.completed = Number(data.completed) || run.completed;
@@ -2990,8 +2155,8 @@
     var btn = v.ui && v.ui.expand;
     if (!btn) return;
     var hasDeferred = !!(v.discovery && v.discovery.deferred > 0);
-    visibleWhen(btn, count > 0 || hasDeferred || v.expanded);
-    text(btn, v.expanded ? '收起线路' :
+    // Keep a down-key target even before the first provider responds.
+    text(btn, v.expanded ? '收起线路' : !count && !hasDeferred ? '全部线路' :
       hasDeferred ? ('全部线路（已载入 ' + count + ' · 点击加载全部）') : ('全部线路（' + count + '）'));
   }
 
@@ -3230,7 +2395,9 @@
         if (current !== updated) {
           var ep = current.id === updated.id ? findEpisode(updated, v.episodeKey, v.episodeName) :
             aligned(updated, v.episodeKey, v.episodeName);
+          var range = v.range;
           selectEpisode(v, updated, ep);
+          v.range = range;
           if (v.lastPlayedLine === current.id && v.playedEpisode) {
             var played = aligned(updated, v.playedEpisode.key, v.playedEpisode.name);
             v.lastPlayedLine = updated.id;
@@ -3250,17 +2417,15 @@
     var first = lines.find(ready);
     var record = v.data && v.data.lastEpisodeKey ? v.data : v.item;
     if (record.lastEpisodeKey && (!v.userSelected || v.resumingItem)) {
-      var recent = lines.find(function (l) { return ready(l) && l.localIndex == null && l.source === record.lastSource &&
+      var recent = lines.find(function (l) { return ready(l) && l.source === record.lastSource &&
         l.site === record.lastSite && str(l.vodId) === str(record.lastId) && l.flag === record.lastFlag; });
       var restored = findEpisode(recent, str(record.lastEpisodeKey), '');
-      if (restored && (!v.returnedLine || v.returnedLine.source === recent.source && v.returnedLine.site === recent.site &&
-        str(v.returnedLine.vodId) === str(recent.vodId))) {
+      if (restored) {
         if (v.line !== recent || v.episodeKey !== str(restored.key)) selectEpisode(v, recent, restored);
         if (v.resumingItem) {
           v.lastPlayedLine = recent.id;
           v.playedEpisode = { key: str(restored.key), name: str(restored.name) };
           v.resumingItem = false;
-          v.returnedLine = null;
         }
         return;
       }
@@ -3544,7 +2709,7 @@
       if (ready(line) && (v.episodeKey || v.resumeTarget) && !episode) state = '需另选集';
       if (line.action === 'retry') state += ' · 重试';
       if (v.pendingLine === id) state = '正在查询';
-      text(node.metaNode, info([state, line.siteName !== line.name && line.siteName, line.sourceName]));
+      text(node.metaNode, info([driveLine(line) ? '网盘' : '', state, line.siteName !== line.name && line.siteName, line.sourceName]));
       var evidence = lineEvidence(line, episode);
       if (node.evidence !== evidence) {
         node.evidence = evidence;
@@ -3566,6 +2731,44 @@
     return ready(line) && (!(v.episodeKey || v.resumeTarget) || !!matchedEpisode(v, line));
   }
 
+  function driveLine(line) {
+    if (line.status === 'login' || line.status === 'folder') return true;
+    return /网盘|雲盤|云盘|夸克|阿里云|百度盘|天翼|迅雷|移动云|移动原画|移动4K|移动高清|115盘|123盘|UC盘|UC原画|UC4K|UC高清|quark|aliyun|alipan|baidupan|pan\.baidu|pan\.uc|pikpak|xunlei/i
+      .test([line.flag, line.name, line.siteName, line.site].join(' '));
+  }
+
+  function qualityGroup(line, ep) {
+    var evidence = lineEvidence(line, ep);
+    var resolution = (ep && ep.claimedResolution) || line.claimedResolution || evidence.claim;
+    var declared = str(resolution).match(/(\d{3,5})p\b/i);
+    var pixels = evidence.pixels || (declared ? Number(declared[1]) : /[48]k/i.test(resolution) ? 2160 : 0);
+    if (pixels >= 2160) return 'uhd';
+    if (pixels === 1080) return 'fhd';
+    if (pixels === 720) return 'hd';
+    return pixels || evidence.measured || evidence.claim || evidence.episodeClaim ? 'other' : 'unknown';
+  }
+
+  function lineFilterRow(v, parent, field, options) {
+    var bar = scrolling(row(parent, 'route-filters'), field, 'x');
+    options.forEach(function (option) {
+      var btn = button(bar, field + ':' + option[0], option[1], 'chip', function () {
+        v[field] = option[0];
+        v.visibleLines = 24;
+        renderDiscovery(v);
+      });
+      btn.filter = option[0];
+      btn.label = option[1];
+    });
+    return bar;
+  }
+
+  function updateLineFilters(bar, selected, counts) {
+    Array.prototype.forEach.call(bar.children, function (btn) {
+      selectMark(btn, btn.filter === selected);
+      if (counts) text(btn, btn.label + ' ' + (counts[btn.filter] || 0));
+    });
+  }
+
   function renderLines(v, all) {
     var ui = v.ui;
     var filters = { all: function () { return true; }, ready: ready,
@@ -3585,12 +2788,25 @@
     text(ui.lineTitle, heading);
     lineGrid(v, ui.lines, recommended, 4, 'line:');
     visibleWhen(ui.full, v.expanded);
-    var filtered = v.expanded ? all.filter(filters[v.lineFilter]) : [];
-    if (v.expanded) lineGrid(v, ui.fullLines, filtered, v.visibleLines, 'all-line:');
-    Array.prototype.forEach.call(ui.filters.children, function (node) { selectMark(node, node.filter === v.lineFilter); });
     updateExpandButton(v, all.length);
-    visibleWhen(ui.noLines, v.expanded && !filtered.length);
-    visibleWhen(ui.nextLines, v.expanded && filtered.length > v.visibleLines);
+    if (!v.expanded) return;
+    var kinds = { all: 0 }, qualities = { all: 0 };
+    var filtered = all.filter(function (line) {
+      if (!filters[v.lineFilter](line)) return false;
+      var kind = driveLine(line) ? 'cloud' : 'direct';
+      var quality = qualityGroup(line, matchedEpisode(v, line));
+      var kindOK = v.lineKind === 'all' || kind === v.lineKind;
+      var qualityOK = v.lineQuality === 'all' || quality === v.lineQuality;
+      if (qualityOK) { kinds.all++; kinds[kind] = (kinds[kind] || 0) + 1; }
+      if (kindOK) { qualities.all++; qualities[quality] = (qualities[quality] || 0) + 1; }
+      return kindOK && qualityOK;
+    });
+    updateLineFilters(ui.filters, v.lineKind, kinds);
+    updateLineFilters(ui.qualityFilters, v.lineQuality, qualities);
+    updateLineFilters(ui.statusFilters, v.lineFilter);
+    lineGrid(v, ui.fullLines, filtered, v.visibleLines, 'all-line:');
+    visibleWhen(ui.noLines, !filtered.length);
+    visibleWhen(ui.nextLines, filtered.length > v.visibleLines);
   }
 
   function visibleWhen(node, yes) {
@@ -3666,6 +2882,26 @@
     });
   }
 
+  var episodePageSize = 40;
+
+  function nextEpisodePage(v, origin, dir) {
+    var ui = v.ui, grid = ui.epChoices;
+    if (origin.parentNode !== grid) return null;
+    var i = Array.prototype.indexOf.call(grid.children, origin);
+    var cols = Number(grid.dataset.cols);
+    var last = grid.children.length - 1;
+    var advance = dir === 'down' && Math.floor(i / cols) === Math.floor(last / cols) ||
+      dir === 'right' && i === last;
+    var reverse = dir === 'left' && i === 0;
+    if (!advance && !reverse) return null;
+    var page = ui.pageIndex + (advance ? 1 : -1);
+    if (page < 0 || page * episodePageSize >= ui.episodeCount) return null;
+    v.range = page;
+    renderEpisodes(v);
+    var end = grid.children.length - 1;
+    return grid.children[reverse ? end : dir === 'right' ? 0 : Math.min(i % cols, Number(grid.dataset.cols) - 1, end)];
+  }
+
   function renderEpisodes(v) {
     var ui = v.ui;
     var line = v.line;
@@ -3674,8 +2910,9 @@
     visibleWhen(ui.epSection, eps.length > 1 || (eps.length === 1 && !selected));
     if (ui.epSection.hidden) return;
     bindEpisodePreview(v, ui);
-    var size = 40;
-    var pageIndex = v.range == null ? Math.floor(Math.max(0, eps.indexOf(selected)) / size) : v.range;
+    var size = episodePageSize;
+    var pageIndex = Math.min(Math.floor((eps.length - 1) / size),
+      v.range == null ? Math.floor(Math.max(0, eps.indexOf(selected)) / size) : v.range);
     text(ui.epTitle, '共 ' + eps.length + ' 项');
     var focusedChip = document.activeElement && ui.epChoices.contains(document.activeElement)
       ? document.activeElement.closest('.ep-chip') : null;
@@ -3738,319 +2975,7 @@
     visibleWhen(ui.epRanges, eps.length > size);
     Array.prototype.forEach.call(ui.epChoices.children, function (node) {
       selectMark(node, node.ep === selected);
-      var cached = !!matchedNasEntryForEpisode(v, node.ep);
-      node.classList.toggle('is-nas-cached', cached);
-      var tag = node.querySelector('.ep-nas-tag');
-      if (cached && !tag) {
-        append(node, 'span', 'ep-nas-tag', 'NAS');
-      } else if (!cached && tag) {
-        tag.remove();
-      }
     });
-  }
-
-  function normEpLabel(s) {
-    return str(s).toLowerCase().replace(/[\s·\-_.]+/g, '');
-  }
-
-  function matchedNasEntryForEpisode(v, ep) {
-    var entries = v && v.nasCache && array(v.nasCache.entries);
-    if (!entries || !entries.length) return null;
-    if (!ep) return entries[0];
-    var key = str(ep.key);
-    var norm = normEpLabel(ep.name);
-    for (var i = 0; i < entries.length; i++) {
-      var e = entries[i];
-      if (key && key.indexOf('local:') !== 0 && str(e.episodeKey) === key) return e;
-      if (norm && normEpLabel(e.episodeName) === norm) return e;
-    }
-    var eps = ready(v.line) ? v.line.episodes : [];
-    if (eps.length <= 1 && entries.length === 1) return entries[0];
-    return null;
-  }
-
-  function lookupDetailNasCache(v) {
-    if (!v || v.kind !== 'detail') return;
-    var item = v.item || {}, d = v.data || {};
-    var title = nameOf(item.title ? item : d);
-    if (!title) return;
-    var ticket = v.nasCacheTicket = (v.nasCacheTicket || 0) + 1;
-    request('nasCacheLookup', {
-      title: title,
-      group: str(d.group || item.group),
-      meta: textValue(d.meta || item.meta),
-      workKey: str(d.workKey || item.workKey)
-    }, function (data, error) {
-      if (ticket !== v.nasCacheTicket || error || !data) return;
-      v.nasCache = {
-        loaded: true,
-        nasConfigured: data.nasConfigured === true,
-        defaultNasId: str(data.defaultNasId),
-        defaultNasName: str(data.defaultNasName),
-        workKey: str(data.workKey),
-        entries: array(data.entries)
-      };
-      if (view === v && v.ui) {
-        updateDetailNasActions(v);
-        renderEpisodes(v);
-      }
-    });
-  }
-
-  function updateDetailNasActions(v) {
-    if (!v || !v.ui) return;
-    var ui = v.ui;
-    var entries = v.nasCache ? array(v.nasCache.entries) : [];
-    var hasCached = entries.length > 0;
-    if (ui.nasLocalPlay) {
-      visibleWhen(ui.nasLocalPlay, hasCached);
-      if (hasCached) {
-        var selectedEp = findEpisode(v.line, v.episodeKey, v.episodeName);
-        var matched = matchedNasEntryForEpisode(v, selectedEp);
-        var label = entries.length === 1
-          ? '▶ NAS 本地秒播'
-          : (matched && matched.episodeName ? ('▶ NAS 秒播 · ' + matched.episodeName + '（已存 ' + entries.length + ' 集）') : ('▶ NAS 本地秒播（已缓存 ' + entries.length + ' 集）'));
-        text(ui.nasLocalPlay, label);
-      }
-    }
-    if (ui.nasCacheBtn) {
-      var canCache = ready(v.line);
-      visibleWhen(ui.nasCacheBtn, canCache);
-      text(ui.nasCacheBtn, hasCached ? '缓存更多至 NAS' : '缓存至 NAS');
-    }
-  }
-
-  function openNasCacheDrawer(v) {
-    if (modal || !v || v.kind !== 'detail' || !ready(v.line)) return;
-    remember(v);
-    var selectedEp = findEpisode(v.line, v.episodeKey, v.episodeName) || v.line.episodes[0];
-    var m = modal = {
-      mode: 'nas-cache',
-      v: v,
-      line: v.line,
-      selectedEp: selectedEp,
-      nasId: (v.nasCache && v.nasCache.defaultNasId) || nasDevicesCache.defaultCacheNasId || '',
-      picked: new Set(),
-      page: 0,
-      submitting: false,
-      error: '',
-      ack: '',
-      returnKey: 'detail-nas-cache'
-    };
-    overlay.hidden = false;
-    overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-labelledby', 'nas-cache-title');
-    surface.setAttribute('aria-hidden', 'true');
-    if (!nasDevicesCache.loaded) {
-      drawNasCacheDrawer('nas-cache-close');
-      readNasList(tabs.nas, function () {
-        if (modal !== m) return;
-        if (!m.nasId && nasDevicesCache.list.length) {
-          m.nasId = nasDevicesCache.defaultCacheNasId || str(nasDevicesCache.list[0].id);
-        }
-        drawNasCacheDrawer('nas-cache-current');
-      });
-    } else {
-      if (!m.nasId && nasDevicesCache.list.length) {
-        m.nasId = nasDevicesCache.defaultCacheNasId || str(nasDevicesCache.list[0].id);
-      }
-      drawNasCacheDrawer(nasDevicesCache.list.length ? 'nas-cache-current' : 'nas-cache-go-setup');
-    }
-  }
-
-  function submitNasCache(m, episodes) {
-    if (m.submitting || !episodes || !episodes.length) return;
-    var v = m.v, line = m.line, item = v.item || {}, d = v.data || {};
-    var title = nameOf(item.title ? item : d);
-    var poster = str(d.poster || item.poster || (v.supplement && v.supplement.poster));
-    var workKey = str((v.nasCache && v.nasCache.workKey) || d.workKey || item.workKey);
-    var isLocal = line.localIndex != null;
-    var args = {
-      nasId: m.nasId,
-      isLocal: isLocal,
-      title: title,
-      poster: poster,
-      workKey: workKey
-    };
-    if (isLocal) {
-      args.origin = v.origin;
-      args.site = str(item.site);
-      args.id = str(item.id);
-      args.localRoute = line.localIndex;
-      args.episodeIndices = episodes.map(function (ep) { return Number(ep.index); });
-    } else {
-      if (!v.discovery || !v.discovery.id) {
-        m.error = '线路会话已过期，请返回详情刷新线路后重试';
-        drawNasCacheDrawer('nas-cache-close');
-        return;
-      }
-      args.searchId = v.discovery.id;
-      args.lineId = str(line.id);
-      args.episodeKeys = episodes.map(function (ep) { return str(ep.key); });
-    }
-    m.submitting = true;
-    m.error = '';
-    m.ack = '';
-    drawNasCacheDrawer('nas-cache-current');
-    request('nasCacheEnqueue', args, function (data, error) {
-      m.submitting = false;
-      if (error) {
-        m.error = error;
-        if (modal === m) drawNasCacheDrawer('nas-cache-close');
-        else toast(error);
-        return;
-      }
-      if (data) {
-        nasCacheState.sig = nasTasksSignature(data);
-        nasCacheState.tasks = array(data.tasks);
-        nasCacheState.activeCount = Number(data.activeCount) || 0;
-        nasCacheState.completedCount = Number(data.completedCount) || 0;
-      }
-      var count = Number(data && data.addedCount) || episodes.length;
-      m.ack = '已加入绿联 NAS 缓存队列（' + count + ' 集），视频将直接流式写入 NAS';
-      m.picked.clear();
-      toast('已开始直写缓存至绿联 NAS（' + count + ' 集）');
-      if (modal === m) drawNasCacheDrawer('nas-cache-view-tasks');
-    });
-  }
-
-  function drawNasCacheDrawer(preferred) {
-    var m = modal;
-    if (!m || m.mode !== 'nas-cache') return;
-    var activeKey = document.activeElement && document.activeElement.getAttribute('data-key');
-    var old = overlay.querySelector('.drawer');
-    var oldScroll = old ? old.scrollTop : 0;
-    overlay.textContent = '';
-    var panel = scrolling(append(overlay, 'section', 'drawer nas-cache-drawer'), 'nas-cache-drawer', 'y');
-
-    var head = row(panel, 'drawer-head');
-    append(head, 'h2', '', '缓存至绿联 NAS').id = 'nas-cache-title';
-    var closeBtn = button(head, 'nas-cache-close', '×', 'icon', closeDrawer);
-    closeBtn.setAttribute('aria-label', '关闭缓存面板');
-
-    var v = m.v, line = m.line;
-    var title = nameOf(v.item.title ? v.item : (v.data || {}));
-    var nasList = nasDevicesCache.list;
-
-    if (!nasDevicesCache.loaded) {
-      busy(append(panel, 'p', 'quiet drawer-info', '正在读取绿联 NAS 配置…'), true);
-      focusIndex = null;
-      moveFocus(focusKeyNode('nas-cache-close'));
-      return;
-    }
-
-    if (!nasList.length) {
-      append(panel, 'p', 'drawer-info', '尚未添加绿联 NAS。缓存的视频全程直接流式写入你的绿联 NAS，不占用电视本地存储空间。');
-      var emptyActs = row(panel, 'actions');
-      button(emptyActs, 'nas-cache-go-setup', '前往配置绿联 NAS', 'pill primary', function () {
-        closeDrawer();
-        openTab('nas');
-      });
-      button(emptyActs, 'nas-cache-cancel', '暂不配置', 'pill', closeDrawer);
-      focusIndex = null;
-      moveFocus(focusKeyNode(preferred) || focusKeyNode('nas-cache-go-setup'));
-      if (!old) window.TVProUI.reveal(panel, true);
-      return;
-    }
-
-    var targetNas = nasList.find(function (n) { return str(n.id) === m.nasId; }) || nasList[0];
-    m.nasId = str(targetNas.id);
-
-    append(panel, 'p', 'nas-cache-storage-note',
-      '目标位置：' + str(targetNas.name) + ' · /' + (str(targetNas.cacheDir) || 'TVPro缓存') + '/' + title + '（直写 NAS，不占电视本地空间）');
-    append(panel, 'p', 'quiet nas-cache-line-note',
-      '当前线路：' + str(line.name || line.siteName || '已选线路') + (line.siteName && line.siteName !== line.name ? ' · ' + str(line.siteName) : ''));
-
-    if (nasList.length > 1) {
-      append(panel, 'div', 'eyebrow', '选择目标绿联 NAS');
-      var nasRow = row(panel, 'nas-cache-nas-row');
-      nasList.forEach(function (cfg, idx) {
-        var b = button(nasRow, 'nas-cache-target:' + idx, str(cfg.name) + ' (' + str(cfg.protocolLabel) + ')', 'chip', function () {
-          m.nasId = str(cfg.id);
-          drawNasCacheDrawer('nas-cache-target:' + idx);
-        });
-        selectMark(b, str(cfg.id) === m.nasId);
-      });
-    }
-
-    var eps = array(line.episodes);
-    var curEp = m.selectedEp || eps[0];
-    var quickRow = row(panel, 'actions');
-    var curLabel = eps.length > 1 && curEp && curEp.name ? ('缓存当前集（' + curEp.name + '）') : '立即缓存至 NAS';
-    var curBtn = button(quickRow, 'nas-cache-current', m.submitting ? '正在加入队列…' : curLabel, 'pill primary', function () {
-      submitNasCache(m, curEp ? [curEp] : []);
-    });
-    curBtn.disabled = !!m.submitting;
-    button(quickRow, 'nas-cache-view-tasks',
-      nasCacheState.activeCount > 0 ? ('查看缓存任务 · ' + nasCacheState.activeCount) : '查看缓存任务',
-      'pill', function () { openNasTasksView('hub'); });
-
-    if (m.ack) append(panel, 'p', 'notice-inline nas-cache-ack', m.ack).setAttribute('role', 'status');
-    if (m.error) append(panel, 'p', 'notice-inline', m.error).setAttribute('role', 'alert');
-
-    if (eps.length > 1) {
-      var batchHead = append(panel, 'div', 'nas-cache-batch-head');
-      append(batchHead, 'h3', '', '批量缓存选集');
-      append(batchHead, 'span', 'quiet', '共 ' + eps.length + ' 集 · 已选 ' + m.picked.size + ' 集');
-
-      var pageSize = 24;
-      var totalPages = Math.ceil(eps.length / pageSize);
-      if (m.page >= totalPages) m.page = 0;
-      var slice = eps.slice(m.page * pageSize, (m.page + 1) * pageSize);
-
-      if (totalPages > 1) {
-        var rangeRow = scrolling(row(panel, 'rail sub-rail nas-cache-ranges'), 'nas-cache-ranges', 'x');
-        for (var p = 0; p < totalPages; p++) {
-          (function (pn) {
-            var rb = button(rangeRow, 'nas-cache-page:' + pn, (pn * pageSize + 1) + '–' + Math.min((pn + 1) * pageSize, eps.length), 'chip', function () {
-              m.page = pn;
-              drawNasCacheDrawer('nas-cache-page:' + pn);
-            });
-            selectMark(rb, pn === m.page);
-          })(p);
-        }
-      }
-
-      var batchTools = row(panel, 'actions nas-cache-batch-tools');
-      button(batchTools, 'nas-cache-select-page', '全选本页', 'chip', function () {
-        slice.forEach(function (ep) { m.picked.add(str(ep.key)); });
-        drawNasCacheDrawer('nas-cache-start-batch');
-      });
-      if (m.picked.size > 0) {
-        button(batchTools, 'nas-cache-clear-pick', '清空选择', 'chip', function () {
-          m.picked.clear();
-          drawNasCacheDrawer('nas-cache-select-page');
-        });
-        var startBatchBtn = button(batchTools, 'nas-cache-start-batch',
-          m.submitting ? '正在提交…' : ('开始缓存已选（' + m.picked.size + ' 集）'),
-          'pill primary', function () {
-            var chosen = eps.filter(function (ep) { return m.picked.has(str(ep.key)); });
-            submitNasCache(m, chosen);
-          });
-        startBatchBtn.disabled = !!m.submitting;
-      }
-
-      var epGrid = row(panel, 'nas-cache-ep-grid');
-      epGrid.dataset.cols = '3';
-      slice.forEach(function (ep, idx) {
-        var epKey = str(ep.key);
-        var picked = m.picked.has(epKey);
-        var cached = !!matchedNasEntryForEpisode(v, ep);
-        var label = (picked ? '✓ ' : '') + (ep.name || ('第 ' + (m.page * pageSize + idx + 1) + ' 集')) + (cached ? ' · 已存' : '');
-        var eb = button(epGrid, 'nas-cache-ep:' + idx, label, 'chip nas-cache-ep-chip single-line' + (cached ? ' is-nas-cached' : ''), function () {
-          if (m.picked.has(epKey)) m.picked.delete(epKey);
-          else m.picked.add(epKey);
-          drawNasCacheDrawer('nas-cache-ep:' + idx);
-        });
-        selectMark(eb, picked);
-      });
-    }
-
-    panel.scrollTop = oldScroll;
-    focusIndex = null;
-    moveFocus(focusKeyNode(preferred) || focusKeyNode(activeKey) || focusKeyNode('nas-cache-current') || focusMap().nodes[0]);
-    if (!old) window.TVProUI.reveal(panel, true);
   }
 
   function updateLineProgress(v, summary) {
@@ -4129,7 +3054,6 @@
     } else if (ready(v.line)) label = '选择剧集';
     else if (run && (run.done || run.error) && !all.length) label = '重新查询';
     text(ui.main, label);
-    updateDetailNasActions(v);
     visibleWhen(ui.retry, !!run && (!!run.error || run.done));
     visibleWhen(ui.loginBox, !!v.loginPrompt);
     visibleWhen(ui.reviewBox, !!v.review);
@@ -4151,6 +3075,13 @@
         if (alternative || run && (run.done || run.error)) v.seekLineFocus = false;
       }
     } else visibleWhen(ui.switchHint, false);
+    // Async discovery can insert rows above an already focused episode.
+    if (!modal && ui.section.contains(document.activeElement) && !ui.intro.contains(document.activeElement) && !ui.scrollFrame) {
+      ui.scrollFrame = requestAnimationFrame(function () {
+        ui.scrollFrame = 0;
+        if (!modal && view === v && ui.section.contains(document.activeElement)) moveFocus(document.activeElement);
+      });
+    }
   }
 
   function updateDetailHead(v) {
@@ -4208,14 +3139,6 @@
         else if (v.discovery && (v.discovery.done || v.discovery.error)) { startDiscovery(v); renderDiscovery(v); }
         else moveFocus(ui.back);
       });
-      ui.nasLocalPlay = button(actions, 'detail-nas-play', '▶ NAS 本地秒播', 'pill nas-local-play', function () {
-        var entries = v.nasCache ? array(v.nasCache.entries) : [];
-        if (!entries.length) return;
-        var selectedEp = findEpisode(v.line, v.episodeKey, v.episodeName);
-        var matched = matchedNasEntryForEpisode(v, selectedEp) || entries[0];
-        playNasCachedEntry(matched, nameOf(v.item.title ? v.item : (v.data || {})));
-      });
-      ui.nasLocalPlay.hidden = true;
       ui.altPlay = button(actions, 'detail-alternate', '换线播本集', 'pill', function () {
         var line = ui.alternate;
         if (!line) return;
@@ -4223,13 +3146,7 @@
         playSelection(v, true);
       });
       ui.main.setAttribute('data-role', 'playback');
-      ui.nasLocalPlay.setAttribute('data-role', 'playback');
       ui.altPlay.setAttribute('data-role', 'playback');
-      ui.nasCacheBtn = button(actions, 'detail-nas-cache', '缓存至 NAS', 'pill', function () {
-        openNasCacheDrawer(v);
-      });
-      ui.nasCacheBtn.hidden = true;
-      ui.nasCacheBtn.setAttribute('aria-haspopup', 'dialog');
       ui.keep = button(actions, 'keep', '收藏', 'pill', function () {
         if (!v.data || v.keepPending) return;
         v.keepPending = true;
@@ -4259,20 +3176,29 @@
       ui.lines = row(pane, 'line-grid');
       var tools = row(pane, 'actions');
       ui.expand = button(tools, 'detail-expand', '全部线路', 'chip', function () {
-        v.expanded = !v.expanded; v.lineFilter = 'all'; v.visibleLines = 24;
+        v.expanded = !v.expanded;
         if (v.expanded && v.discovery && v.discovery.deferred > 0) expandDiscovery(v);
         renderDiscovery(v);
-        if (v.expanded) window.TVProUI.reveal(ui.full);
+        if (v.expanded) {
+          moveFocus(ui.filters.firstElementChild);
+          screen.scrollTop += ui.full.getBoundingClientRect().top - screen.getBoundingClientRect().top - screen.clientHeight * .12;
+          window.TVProUI.reveal(ui.full);
+        }
       });
       ui.full = append(pane, 'div', 'all-lines');
-      ui.filters = row(ui.full, 'route-filters');
-      [['all','全部'],['ready','可播放'],['login','网盘与授权'],['pending','待检查'],['failed','失败与超时']].forEach(function (f) {
-        var btn = button(ui.filters, 'filter:' + f[0], f[1], 'chip', function () { v.lineFilter = f[0]; v.visibleLines = 24; renderDiscovery(v); });
-        btn.filter = f[0];
-      });
+      ui.filters = lineFilterRow(v, ui.full, 'lineKind', [['all','全部来源'],['direct','非网盘'],['cloud','网盘']]);
+      ui.qualityFilters = lineFilterRow(v, ui.full, 'lineQuality', [
+        ['all','全部画质'],['uhd','4K 及以上'],['fhd','1080p'],['hd','720p'],['other','其他'],['unknown','未标注']]);
+      ui.statusFilters = lineFilterRow(v, ui.full, 'lineFilter', [
+        ['all','全部状态'],['ready','可播放'],['login','目录与授权'],['pending','待检查'],['failed','失败与超时']]);
       ui.fullLines = row(ui.full, 'line-grid');
       ui.noLines = append(ui.full, 'p', 'quiet', '尚无此状态的线路');
-      ui.nextLines = button(row(ui.full, 'actions'), 'more-lines', '更多线路', 'chip', function () { v.visibleLines += 24; renderDiscovery(v); });
+      ui.nextLines = button(row(ui.full, 'actions'), 'more-lines', '更多线路', 'chip', function () {
+        var firstNew = ui.fullLines.children.length;
+        v.visibleLines += 24;
+        renderDiscovery(v);
+        moveFocus(ui.fullLines.children[firstNew] || ui.fullLines.lastElementChild || ui.filters.firstElementChild);
+      });
       ui.retry = button(tools, 'detail-retry', '刷新线路', 'chip', function () {
         if (v.discovery && v.discovery.error && v.discovery.id) resumeDiscovery(v.discovery);
         else startDiscovery(v);
@@ -4305,8 +3231,6 @@
     }
     updateDetailHead(v);
     renderDiscovery(v);
-    if (!v.nasCache) lookupDetailNasCache(v);
-    else updateDetailNasActions(v);
   }
 
   function keyed(root) {
@@ -4375,9 +3299,7 @@
       var owner = node.closest('[data-row]') || node.parentElement;
       if (owner !== previous) {
         columns = owner.classList.contains('grid') ? (view.kind === 'category' ? 4 : 5) :
-          owner.classList.contains('line-grid') || owner.classList.contains('feature-grid') || owner.classList.contains('nas-video-grid') ? 4 :
-          owner.classList.contains('nas-grid') ? (Number(owner.dataset.cols) || 3) :
-          owner.classList.contains('nas-form-grid') ? 2 :
+          owner.classList.contains('line-grid') || owner.classList.contains('feature-grid') ? 4 :
           owner.classList.contains('episode-list') ? (Number(owner.dataset.cols) || 6) : Infinity;
         current = null;
         previous = owner;
@@ -4447,15 +3369,17 @@
       else if (rect.right > cRect.right - padX) dx = rect.right - (cRect.right - padX);
       if (dx) xTarget = container;
       var parentScroll = container.parentElement && container.parentElement.closest('[data-scroll]');
-      if (!parentScroll) return xTarget ? { xTarget: xTarget, dx: dx, yTarget: null, dy: 0 } : null;
+      if (!parentScroll) return xTarget ? { xTarget: xTarget, left: xTarget.scrollLeft + dx } : null;
       container = parentScroll;
       cRect = container.getBoundingClientRect();
     }
-    var padY = Math.min(20, Math.max(0, (cRect.height - rect.height) / 2));
+    var margin = container === screen && view.kind === 'detail' ? cRect.height * .12 : 20;
+    var padY = Math.min(margin, Math.max(0, (cRect.height - rect.height) / 2));
     if (rect.top < cRect.top + padY) dy = -(cRect.top + padY - rect.top);
     else if (rect.bottom > cRect.bottom - padY) dy = rect.bottom - (cRect.bottom - padY);
     if (dy) yTarget = container;
-    return (xTarget || yTarget) ? { xTarget: xTarget, dx: dx, yTarget: yTarget, dy: dy } : null;
+    return (xTarget || yTarget) ? { xTarget: xTarget, left: xTarget && xTarget.scrollLeft + dx,
+      yTarget: yTarget, top: yTarget && yTarget.scrollTop + dy } : null;
   }
 
   function moveFocus(node, restorePosition) {
@@ -4470,8 +3394,8 @@
     if (homeAnchor) {
       if (!changed) homeTop();
     } else if (scrollPlan) {
-      if (scrollPlan.xTarget) scrollPlan.xTarget.scrollLeft += scrollPlan.dx;
-      if (scrollPlan.yTarget) scrollPlan.yTarget.scrollTop += scrollPlan.dy;
+      if (scrollPlan.xTarget) scrollPlan.xTarget.scrollLeft = scrollPlan.left;
+      if (scrollPlan.yTarget) scrollPlan.yTarget.scrollTop = scrollPlan.top;
     }
   }
 
@@ -4491,8 +3415,7 @@
         home: ['feature-main', 'retry-home', 'choose-source', 'nav-home'],
         detail: ['detail-main', 'choose-source', 'detail-back'],
         search: ['query', 'nav-search'],
-        nas: ['task-play:0', 'task-pause:0', 'task-resume:0', 'task-retry:0', 'nas-tasks-back', 'nas-open:0', 'nas-dir:0', 'nas-vid:0', 'nas-field-host', 'nas-scan', 'nas-back-up', 'nas-hub', 'nav-nas'],
-        more: ['feature:nas', 'feature:files', 'nav-more'],
+        more: ['feature:files', 'nav-more'],
         settings: ['settings:' + (v.section || 'sources'), 'nav-more'],
         library: ['library:' + v.section, 'library-back'],
         cast: ['tool-back'], files: ['open-files', 'tool-back'],
@@ -4546,13 +3469,12 @@
     if (v.kind === 'home') renderHome();
     else if (v.kind === 'category') renderCategory(v);
     else if (v.kind === 'search') renderSearch(v);
-    else if (v.kind === 'nas') renderNas(v);
-    else { stopNasCachePoll(); if (v.kind === 'more') renderMore(v);
+    else if (v.kind === 'more') renderMore(v);
     else if (v.kind === 'settings') renderSettings(v);
     else if (v.kind === 'folder') renderFolder(v);
     else if (v.kind === 'library') renderLibrary(v);
     else if (v.kind === 'files' || v.kind === 'cast') renderTool(v);
-    else renderDetail(v); }
+    else renderDetail(v);
     painted = v;
     focusIndex = null;
     if (activePane === panes.stage ? !stable : !same) restoreScroll(v);
@@ -4593,7 +3515,7 @@
     if (view.kind === 'search') cancelSuggestions(view);
     stack = kind === 'home' ? [] : [tabs.home];
     view = tabs[kind];
-    if (kind === 'home') { heroState.preview = null; view.focus = null; view.scroll.screen = [0, 0]; }
+    if (kind === 'home') { heroState.index = 0; heroState.preview = null; view.focus = null; view.scroll.screen = [0, 0]; }
     else clearHeroTimer();
     show(preferred || (kind === 'home' ? 'feature-main' : ''));
     if (kind === 'home') homeTop();
@@ -4759,7 +3681,7 @@
 
   function drawDrawer(preferred) {
     var m = modal;
-    if (!m || m.mode === 'folder' || m.mode === 'nas-cache') return;
+    if (!m || m.mode === 'folder') return;
     var active = document.activeElement.getAttribute('data-key');
     var old = overlay.querySelector('.drawer');
     var oldScroll = old && old.mode === m.mode ? old.scrollTop : 0;
@@ -4836,26 +3758,6 @@
       focusKey(view.lineReturnKey || 'detail-main');
       return true;
     }
-    if (view.kind === 'settings' && view.confirmCache) {
-      view.confirmCache = false; show('cache-clear');
-      return true;
-    }
-    if (view.kind === 'nas') {
-      if (view.nasMode === 'form' || view.nasMode === 'tasks') {
-        view.nasMode = view.nasReturnMode || 'hub';
-        show();
-        return true;
-      }
-      if (view.nasMode === 'browse') {
-        if (view.browsePath) {
-          browseNas(view, view.activeNasId, str(view.browseData && view.browseData.parentPath));
-          return true;
-        }
-        view.nasMode = 'hub';
-        show('nas-open:0');
-        return true;
-      }
-    }
     if (!stack.length) return false;
     sidebarReturn = null;
     if (view.kind === 'detail') stopDiscovery();
@@ -4918,16 +3820,12 @@
         returningFromPlayer = true;
         libraryTabs.history.dirty = true;
         if (v.kind === 'detail' && playedKey === itemKey(v.item)) {
-          v.resumingItem = !v.userSelected;
-          v.returnedLine = v.line && v.lastPlayedLine === v.line.id ? v.line : null;
+          v.resumingItem = false;
           if (v.discovery && v.discovery.id) pollDiscovery(v.discovery);
           renderDiscovery(v);
         }
       }
-      if (v.kind === 'detail') { lookupDetailNasCache(v); }
       if (v.kind === 'library') { readLibrary(v); }
-      if (v.kind === 'nas' && v.nasMode === 'browse' && v.activeNasId) { browseNas(v, v.activeNasId, v.browsePath || ''); }
-      if (v.kind === 'nas' && (v.nasMode === 'tasks' || v.nasMode === 'hub')) { readNasCacheTasks(v, false); }
       if (!modal && !surface.contains(document.activeElement)) restoreFocus(v);
     }
     scheduleShelf();
@@ -4985,6 +3883,10 @@
       }
       if (dir === 'right' && map.rows[0]) return byAttr(map.rows[0], 'aria-pressed', 'true') || map.rows[0][0];
       return null;
+    }
+    if (view.kind === 'detail' && view.ui) {
+      var pageTarget = nextEpisodePage(view, origin, dir);
+      if (pageTarget) return pageTarget;
     }
     var cell = map.cells.get(origin);
     if (!cell) return (map.rows[0] && map.rows[0][0]) || activeGroup || map.nodes[0];
@@ -5076,12 +3978,12 @@
       if (isHomeAnchor(event.target)) homeTop();
       if (view === tabs.home) {
         var shelfCard = event.target.closest && event.target.closest('.shelves .card');
-        if (shelfCard && shelfCard.itemData) {
+        if (shelfCard && shelfCard.itemData && !heroResume.record) {
           clearHeroTimer();
           if (heroState.previewTimer) clearTimeout(heroState.previewTimer);
           var targetItem = shelfCard.itemData;
           heroState.previewTimer = setTimeout(function () {
-            if (view !== tabs.home || modal || screen.scrollTop > 220) return;
+            if (view !== tabs.home || heroResume.record || modal || screen.scrollTop > 220) return;
             if (heroState.preview && itemKey(heroState.preview) === itemKey(targetItem)) return;
             heroState.preview = targetItem;
             renderHome();

@@ -55,6 +55,7 @@ public final class GuanyingLibrary {
     // Only explicit subscriptions live here. FongMi owns playback positions, duration and user history deletion.
     private final SharedPreferences follows;
     private final SharedPreferences bindings;
+    private final SharedPreferences dismissed;
     private final ExecutorService refresher = Executors.newSingleThreadExecutor();
     private final Set<String> pending = new HashSet<>();
     private final Map<String, Long> retryAfter = new HashMap<>();
@@ -65,8 +66,7 @@ public final class GuanyingLibrary {
     private final LruCache<String, Hero> heroes = new LruCache<>(8);
     private record Detail(JSONObject data, JSONArray lines) {}
     private record Hero(JSONObject origin, Progress progress, String episodeKey, String label, boolean next) {}
-    private record BindingsCache(Map<String, JSONArray> byWork, Map<String, JSONObject> byPlayback,
-                                 Set<Integer> boundCids, Set<String> unresolvedSources) {}
+    private record BindingsCache(PlaybackHistory index, Set<String> unresolvedSources) {}
     private BindingsCache cachedBindings;
     private Map<String, JSONObject> cachedFollows;
     private final Runnable notifyShelf = () -> {
@@ -79,6 +79,7 @@ public final class GuanyingLibrary {
         this.catalog = catalog;
         follows = activity.getSharedPreferences("guanying_follows_v1", Context.MODE_PRIVATE);
         bindings = activity.getSharedPreferences("guanying_playback_bindings", Context.MODE_PRIVATE);
+        dismissed = activity.getSharedPreferences("guanying_history_dismissed", Context.MODE_PRIVATE);
         EventBus.getDefault().register(this);
     }
 
@@ -118,29 +119,31 @@ public final class GuanyingLibrary {
             }
             if (!staleCid) return cachedBindings;
         }
-        Map<String, JSONArray> byWork = new HashMap<>();
         Map<String, JSONObject> byPlayback = new HashMap<>();
-        Set<Integer> boundCids = new HashSet<>();
         Set<String> unresolvedSources = new HashSet<>();
-        for (Map.Entry<String, ?> entry : bindings.getAll().entrySet()) {
-            if (!(entry.getValue() instanceof String raw)) continue;
-            JSONArray links = new JSONArray(raw);
-            byWork.put(entry.getKey(), links);
+        PlaybackHistory index = new PlaybackHistory(byPlayback);
+        for (JSONObject item : followsCache().values()) index.register(physicalKey(item), item);
+        for (Object raw : bindings.getAll().values()) {
+            if (!(raw instanceof String text)) continue;
+            JSONArray links = new JSONArray(text);
             for (int i = 0; i < links.length(); i++) {
                 JSONObject link = links.getJSONObject(i);
-                String linkSource = link.optString("source");
-                if (!linkSource.isEmpty()) {
-                    int linkCid = catalog.cid(linkSource);
-                    if (linkCid >= 0) boundCids.add(linkCid);
-                    else unresolvedSources.add(linkSource);
+                JSONObject origin = link.optJSONObject("origin");
+                if (origin == null) continue;
+                if (i == 0) index.register(physicalKey(origin), origin);
+                String source = link.optString("source");
+                if (catalog.cid(source) < 0) {
+                    unresolvedSources.add(source);
+                    continue;
                 }
-                if (link.optJSONObject("origin") == null) continue;
-                String physical = key(linkSource, link.optString("site"), link.optString("id"));
+                String physical = physicalKey(link);
                 JSONObject previous = byPlayback.get(physical);
                 if (previous == null || previous.optLong("at") < link.optLong("at")) byPlayback.put(physical, link);
             }
         }
-        return cachedBindings = new BindingsCache(byWork, byPlayback, boundCids, unresolvedSources);
+        byPlayback.forEach((physical, link) -> index.register(physical, link.optJSONObject("origin")));
+        index.index();
+        return cachedBindings = new BindingsCache(index, unresolvedSources);
     }
 
     private synchronized Map<String, JSONObject> followsCache() throws JSONException {
@@ -185,29 +188,53 @@ public final class GuanyingLibrary {
         return data;
     }
 
-    private History history(String source, String site, String id) {
+    private String physicalKey(JSONObject card) {
+        String source = card.optString("source"), site = card.optString("site"), id = card.optString("id");
         int cid = catalog.cid(source);
-        return cid < 0 ? null : AppDatabase.get().getHistoryDao().find(cid, nativeKey(cid, site, id));
+        return cid < 0 ? key(source, site, id) : nativeKey(cid, site, id);
     }
 
     private record Progress(JSONObject binding, History history) {}
 
     private Progress progress(JSONObject origin) throws JSONException {
-        return progress(origin, null);
+        PlaybackHistory index = bindingsCache().index;
+        String physical = physicalKey(origin);
+        String work = index.identity(physical, origin);
+        // A single indexed lookup across all matching aliases. Only the winner needs a full Room row.
+        List<String> keys = new ArrayList<>(index.aliases(work));
+        if (!keys.contains(physical)) keys.add(physical);
+        long cutoff = dismissed.getLong(work, 0);
+        String winning = null;
+        int cid = -1;
+        for (int i = 0; i < keys.size(); i += 900) {
+            List<String> part = keys.subList(i, Math.min(i + 900, keys.size()));
+            String marks = String.join(",", java.util.Collections.nCopies(part.size(), "?"));
+            String query = "SELECT cid,[key],createTime FROM History WHERE position>0 AND createTime>? AND [key] IN (" +
+                    marks + ") ORDER BY createTime DESC, [key] LIMIT 1";
+            List<Object> args = new ArrayList<>();
+            args.add(cutoff);
+            args.addAll(part);
+            try (Cursor row = AppDatabase.get().query(query, args.toArray())) {
+                if (row.moveToFirst()) {
+                    cid = row.getInt(0);
+                    winning = row.getString(1);
+                    cutoff = row.getLong(2);
+                }
+            }
+        }
+        if (winning == null) return null;
+        History record = AppDatabase.get().getHistoryDao().find(cid, winning);
+        if (!usableHistory(record)) return null;
+        return progressFor(index, record, origin, null);
     }
 
-    private Progress progress(JSONObject origin, Map<String, History> records) throws JSONException {
-        String source = origin.optString("source"), site = origin.optString("site"), id = origin.optString("id");
-        JSONArray aliases = bindingsCache().byWork().get(key(source, site, id));
-        int count = aliases == null ? 0 : aliases.length();
-        Progress latest = null;
-        for (int i = 0; i <= count; i++) {
-            JSONObject binding = i == count ? origin : aliases.getJSONObject(i);
-            String provider = binding.optString("source"), key = binding.optString("site"), vodId = binding.optString("id");
-            History h = records == null ? history(provider, key, vodId) : records.get(nativeKey(catalog.cid(provider), key, vodId));
-            if (h != null && (latest == null || h.getCreateTime() > latest.history.getCreateTime())) latest = new Progress(binding, h);
-        }
-        return latest;
+    private Progress progressFor(PlaybackHistory index, History record, JSONObject origin, Map<Integer, GuanyingCatalog.Provider> sources) throws JSONException {
+        JSONObject binding = index.binding(record);
+        if (binding != null) return new Progress(binding, record);
+        if (record.getKey().equals(physicalKey(origin))) return new Progress(origin, record);
+        GuanyingCatalog.Provider provider = (sources == null ? catalog.knownSources() : sources).get(record.getCid());
+        String source = provider == null ? "native-" + record.getCid() : provider.id();
+        return new Progress(new JSONObject().put("source", source).put("site", record.getSiteKey()).put("id", record.getVodId()), record);
     }
 
     private static String episodeKey(JSONObject origin, Progress p) {
@@ -219,7 +246,7 @@ public final class GuanyingLibrary {
     }
 
     private static WorkMatcher.Work work(JSONObject origin) {
-        return WorkMatcher.work(origin.optString("title"), origin.optString("group"), origin.optString("meta"));
+        return PlaybackHistory.work(origin);
     }
 
     String resumeKey(JSONObject origin, Map<String, Episode> episodes) throws JSONException {
@@ -282,7 +309,7 @@ public final class GuanyingLibrary {
         GuanyingActivity.Presentation request = screen.requestPresentation();
         if (request == null || !catalog.enabled().contains(source)) throw new IllegalStateException("播放来源已切换，请重新选择");
         Progress p = known == null ? progress(origin) : known;
-        long position = -1;
+        long position = 0;
         if (p != null && p.history.getPosition() > 0 && !LibraryEpisodes.complete(p.history)
                 && selectedKey.equals(episodeKey(origin, p))) position = p.history.getPosition();
         if (selectedKey.equals(request.seekKey()) && request.seekPosition() >= 0) position = request.seekPosition();
@@ -300,7 +327,7 @@ public final class GuanyingLibrary {
             if (closed || !activity.hasWindowFocus() || !screen.canChangeRuntime() || cid < 0
                     || (direct == null && (GuanyingCatalog.currentResident() != owner || VodConfig.getCid() != cid)))
                 throw new IllegalStateException("请返回影片详情后继续播放");
-            screen.withPlaybackPresentation(request, source, () -> screen.openPlaybackScreen(() ->
+            screen.withPlaybackPresentation(request, source, origin, () -> screen.openPlaybackScreen(() ->
                     VideoActivity.startEpisode(activity, site, id, origin.optString("title"), origin.optString("poster"),
                             cid, flag, ep.getName(), ep.getUrl(), start, token, handoff)));
             return null;
@@ -315,7 +342,6 @@ public final class GuanyingLibrary {
         };
         if (owner == null) present.call();
         else catalog.readResident(owner, present);
-        rememberSelection(origin, source, site, id, flag, selectedKey, ep.getName(), token, nextName);
         return new JSONObject().put("playing", true);
     }
 
@@ -378,8 +404,10 @@ public final class GuanyingLibrary {
         }
         int cid = catalog.dataCid(source);
         data.put("kept", cid >= 0 && Keep.find(cid, nativeKey(cid, site, id)) != null);
-        JSONObject result = LibraryEpisodes.describe(data, lines, history(source, site, id), followed, true);
-        decorateProgress(result, progress(result));
+        Progress last = progress(data);
+        JSONObject result = LibraryEpisodes.describe(data, lines, last == null ? null : last.history, followed, true);
+        result.put("historyWorkKey", bindingsCache().index.identity(physicalKey(data), data));
+        decorateProgress(result, last);
         return result;
     }
 
@@ -439,6 +467,7 @@ public final class GuanyingLibrary {
         String key = key(source, site, id);
         follows.edit().remove(key).apply();
         cachedFollows = null;
+        cachedBindings = null;
         retryAfter.remove(key);
         return new JSONObject().put("followed", false);
     }
@@ -447,6 +476,7 @@ public final class GuanyingLibrary {
         data.put("followedAt", followedAt).put("checkedAt", System.currentTimeMillis());
         follows.edit().putString(key, data.toString()).apply();
         cachedFollows = null;
+        cachedBindings = null;
     }
 
     public JSONObject play(String site, String id, int route, int episode, boolean resume) throws Exception {
@@ -467,8 +497,9 @@ public final class GuanyingLibrary {
         JSONObject data = detail(source, site, id);
         JSONArray routes = data.getJSONArray("routes");
         if (resume) {
+            Progress last = progress(data);
             JSONObject target = LibraryEpisodes.describe(card(data), LibraryEpisodes.summary(routes),
-                    history(source, site, id), follows.contains(key(source, site, id)), true);
+                    last == null ? null : last.history, follows.contains(key(source, site, id)), true);
             route = target.getInt("targetRoute");
             episode = target.getInt("targetEpisode");
         }
@@ -486,72 +517,6 @@ public final class GuanyingLibrary {
         }
         return playBound(data, owner, id, site, line.optString("flag", line.optString("name")), selectedKey, ep,
                 labels.get(EpisodeAligner.successorKey(selectedKey, labels.keySet())));
-    }
-
-    /** Build direct-to-NAS cache tasks from a local (origin-site) Detail route. */
-    List<com.fongmi.android.tv.nas.NasCacheStore.CacheTask> buildLocalCacheTasks(
-            JSONObject args, com.fongmi.android.tv.nas.UgreenNasStore.NasConfig nasConfig) throws Exception {
-        String source = args.optString("origin", catalog.active());
-        String site = args.getString("site");
-        String id = args.getString("id");
-        int routeIndex = args.optInt("localRoute", 0);
-        JSONObject data = detail(source, site, id);
-        JSONArray routes = data.optJSONArray("routes");
-        JSONObject line = routes == null ? null : routes.optJSONObject(routeIndex);
-        if (line == null) throw new IllegalArgumentException("所选线路已不可用，请重新选择");
-        JSONArray eps = line.optJSONArray("episodes");
-        if (eps == null || eps.length() == 0) throw new IllegalArgumentException("当前线路暂无可缓存剧集");
-
-        String title = args.optString("title", data.optString("title", "未命名影片"));
-        String poster = args.optString("poster", data.optString("poster", ""));
-        WorkMatcher.Work work = work(data);
-        String workKey = args.optString("workKey", work.key());
-        String flag = line.optString("flag", line.optString("name"));
-        String targetDir = nasConfig.cacheDir + "/" + com.fongmi.android.tv.nas.UgreenNasWriter.sanitizeName(title, "未命名影片");
-
-        List<Integer> indices = new ArrayList<>();
-        JSONArray epIndices = args.optJSONArray("episodeIndices");
-        if (epIndices != null && epIndices.length() > 0) {
-            for (int i = 0; i < epIndices.length(); i++) indices.add(epIndices.optInt(i, -1));
-        } else {
-            indices.add(args.optInt("episodeIndex", 0));
-        }
-
-        List<com.fongmi.android.tv.nas.NasCacheStore.CacheTask> tasks = new ArrayList<>();
-        long now = System.currentTimeMillis();
-        for (int idx : indices) {
-            if (idx < 0 || idx >= eps.length()) continue;
-            JSONObject ep = eps.optJSONObject(idx);
-            if (ep == null) continue;
-            String rawUrl = ep.optString("url", "");
-            String epName = ep.optString("name", "第" + (idx + 1) + "集");
-            String epKey = ep.optString("key", "local:" + idx);
-            tasks.add(new com.fongmi.android.tv.nas.NasCacheStore.CacheTask(
-                    null,
-                    nasConfig.id,
-                    nasConfig.name,
-                    title,
-                    workKey,
-                    epKey,
-                    epName,
-                    poster,
-                    source,
-                    site,
-                    id,
-                    flag,
-                    rawUrl,
-                    "",
-                    new HashMap<>(),
-                    new ArrayList<>(),
-                    "",
-                    targetDir,
-                    "",
-                    com.fongmi.android.tv.nas.NasCacheStore.STATUS_QUEUED,
-                    0L, 0L, 0, 0, 0L, "", now, now
-            ));
-        }
-        if (tasks.isEmpty()) throw new IllegalArgumentException("未找到所选剧集，请重新选择");
-        return tasks;
     }
 
     private JSONObject resumeDirect(JSONObject origin, Progress p, String key) throws Exception {
@@ -608,41 +573,72 @@ public final class GuanyingLibrary {
         return episodes;
     }
 
+    private static final String HISTORY_COLUMNS = "SELECT cid, [key], position, duration, createTime, vodName, vodFlag, vodRemarks, episodeUrl, vodPic ";
+
+    private static History historyRow(Cursor row) {
+        int cid = row.getInt(0);
+        History record = new History().cid(cid);
+        record.setKey(row.getString(1));
+        record.setPosition(row.getLong(2));
+        record.setDuration(row.getLong(3));
+        record.setCreateTime(row.getLong(4));
+        record.setVodName(row.getString(5));
+        record.setVodFlag(row.getString(6));
+        record.setVodRemarks(row.getString(7));
+        record.setEpisodeUrl(row.getString(8));
+        record.setVodPic(row.getString(9));
+        return record;
+    }
+
+    // Keep the home query bounded. Older subscriptions can fall outside the recent window.
+    private List<History> recentHistory(PlaybackHistory index, List<JSONObject> subscriptions) {
+        List<History> rows = new ArrayList<>();
+        String query = HISTORY_COLUMNS + "FROM History WHERE position > 0 AND createTime > 0 ORDER BY createTime DESC, [key] LIMIT 240";
+        try (Cursor recent = AppDatabase.get().query(query, new Object[0])) {
+            while (recent.moveToNext()) rows.add(historyRow(recent));
+        }
+        Set<String> pending = new HashSet<>();
+        for (JSONObject item : subscriptions) {
+            String physical = physicalKey(item);
+            pending.add(physical);
+            pending.addAll(index.aliases(index.identity(physical, item)));
+        }
+        for (History h : rows) pending.remove(h.getKey());
+        List<String> keys = new ArrayList<>(pending);
+        for (int i = 0; i < keys.size(); i += 900) {
+            List<String> part = keys.subList(i, Math.min(i + 900, keys.size()));
+            String marks = String.join(",", java.util.Collections.nCopies(part.size(), "?"));
+            String sql = HISTORY_COLUMNS + "FROM History WHERE position > 0 AND [key] IN (" + marks + ")";
+            try (Cursor older = AppDatabase.get().query(sql, part.toArray())) {
+                while (older.moveToNext()) rows.add(historyRow(older));
+            }
+        }
+        return rows;
+    }
+
     JSONObject heroResume() throws JSONException {
         JSONObject result = new JSONObject().put("item", JSONObject.NULL).put("resumeKey", "").put("episodeKey", "")
                 .put("episodeLabel", "").put("progress", 0).put("next", false);
-        String sql = "SELECT cid, [key], position, duration, createTime, vodName, vodFlag, vodRemarks, episodeUrl, vodPic "
+        String sql = HISTORY_COLUMNS
                 + "FROM History WHERE position > 0 AND duration > 0 AND createTime > 0 AND vodName != '' "
                 + "AND vodFlag != '' AND vodRemarks != '' AND instr([key], ?) != 1 ORDER BY createTime DESC, [key] LIMIT 40";
         AppDatabase db = AppDatabase.get();
         try (Cursor recent = db.query(sql, new Object[]{SiteApi.PUSH + AppDatabase.SYMBOL})) {
             if (!recent.moveToFirst()) return result;
             Map<Integer, GuanyingCatalog.Provider> sources = null;
-            Map<String, JSONObject> links = null;
-            boolean newest = true;
+            PlaybackHistory index = bindingsCache().index;
+            Set<String> seen = new HashSet<>();
             do {
-                if (!newest && LibraryEpisodes.complete(recent.getLong(2), recent.getLong(3))) continue;
-                int cid = recent.getInt(0);
-                History record = new History().cid(cid);
-                record.setKey(recent.getString(1));
-                record.setPosition(recent.getLong(2));
-                record.setDuration(recent.getLong(3));
-                record.setCreateTime(recent.getLong(4));
-                record.setVodName(recent.getString(5));
-                record.setVodFlag(recent.getString(6));
-                record.setVodRemarks(recent.getString(7));
-                record.setEpisodeUrl(recent.getString(8));
-                record.setVodPic(recent.getString(9));
+                History record = historyRow(recent);
+                int cid = record.getCid();
                 if (!mediaHistory(record)) continue;
-                boolean meaningful = record.getPosition() >= 15_000L || LibraryEpisodes.percent(record) >= 2;
-                if (!meaningful) continue;
-                if (links == null) {
-                    sources = catalog.knownSources();
-                    links = physicalBindings();
-                }
-                newest = false;
-                Hero hero = hero(record, sources.get(cid), links);
+                String work = index.identity(record);
+                if (!seen.add(work) || dismissed.getLong(work, 0) >= record.getCreateTime()) continue;
+                if (record.getPosition() < 15_000L && LibraryEpisodes.percent(record) < 2) continue;
+                if (sources == null) sources = catalog.knownSources();
+                Hero hero = hero(record, sources.get(cid), index.binding(record));
                 if (hero == null) continue;
+                hero.origin.put("historyWorkKey", work);
                 String token = UUID.randomUUID().toString();
                 heroes.put(token, hero);
                 return result.put("item", hero.origin).put("resumeKey", token).put("episodeKey", hero.episodeKey)
@@ -650,10 +646,6 @@ public final class GuanyingLibrary {
             } while (recent.moveToNext());
         }
         return result;
-    }
-
-    private Map<String, JSONObject> physicalBindings() throws JSONException {
-        return bindingsCache().byPlayback();
     }
 
     private static boolean mediaHistory(History h) {
@@ -666,11 +658,10 @@ public final class GuanyingLibrary {
                 && !id.matches("(?i)^(?:file:|content:|smb:|/).*") && !h.getEpisodeUrl().matches("(?i)^(?:file:|content:|smb:).*");
     }
 
-    private Hero hero(History h, GuanyingCatalog.Provider provider, Map<String, JSONObject> links) throws JSONException {
+    private Hero hero(History h, GuanyingCatalog.Provider provider, JSONObject link) throws JSONException {
         String site = h.getSiteKey(), id = h.getVodId(), name = h.getVodName();
         String source = provider == null ? "native-" + h.getCid() : provider.id();
         String physical = key(source, site, id);
-        JSONObject link = links.get(physical);
         boolean finished = LibraryEpisodes.complete(h);
         if (finished && link == null && details.get(physical) == null && !followsCache().containsKey(physical)) return null;
         JSONObject origin = link == null ? nativeCard(provider, h.getCid(), h.getKey(), name, h.getVodPic(), h.getCreateTime()) : card(link.getJSONObject("origin"));
@@ -739,7 +730,9 @@ public final class GuanyingLibrary {
         if (hero == null) throw new IllegalStateException("续播记录已更新，请返回首页");
         JSONObject fallback = new JSONObject().put("fallback", true).put("episodeKey", hero.episodeKey);
         History before = hero.progress.history;
-        History current = AppDatabase.get().getHistoryDao().find(before.getCid(), before.getKey());
+        Progress latest = progress(hero.origin);
+        if (latest == null || !before.getKey().equals(latest.history.getKey())) return fallback;
+        History current = latest.history;
         // Exit writes can refresh the same episode after the home card was painted.
         if (!mediaHistory(current) || current.getCreateTime() <= 0 || hero.next != LibraryEpisodes.complete(current)
                 || !before.getVodFlag().equals(current.getVodFlag())
@@ -770,84 +763,116 @@ public final class GuanyingLibrary {
         }
     }
 
+    private static String historyIdentity(PlaybackHistory index, History h) {
+        return index.binding(h) != null || mediaHistory(h) ? index.identity(h) : h.getKey();
+    }
+
+    private Map<String, History> latestHistory(PlaybackHistory index, List<History> rows) {
+        Map<String, History> latest = new HashMap<>();
+        for (History h : rows) {
+            if (h.getKey() == null) continue;
+            String work = historyIdentity(index, h);
+            if (dismissed.contains(work) && dismissed.getLong(work, 0) >= h.getCreateTime()) continue;
+            History old = latest.get(work);
+            if (old == null || (usableHistory(h) != usableHistory(old) ? usableHistory(h)
+                    : h.getCreateTime() > old.getCreateTime() || h.getCreateTime() == old.getCreateTime()
+                    && h.getKey().compareTo(old.getKey()) < 0)) latest.put(work, h);
+        }
+        return latest;
+    }
+
+    List<History> historyForManagement(int cid) {
+        List<History> rows = History.get(cid);
+        try {
+            PlaybackHistory index = bindingsCache().index;
+            Map<String, History> latest = latestHistory(index, AppDatabase.get().getHistoryDao().findAll());
+            // The native management dialog can only launch items from its resident site.
+            List<History> visible = new ArrayList<>();
+            for (History h : rows) {
+                History winner = latest.get(historyIdentity(index, h));
+                if (winner != null && h.getKey().equals(winner.getKey())) visible.add(h);
+            }
+            return visible;
+        } catch (JSONException invalid) {
+            return rows;
+        }
+    }
+
+    void forgetProgress(History item) {
+        forgetProgress(List.of(item));
+    }
+
+    // Deletion is still owned by FongMi. Hide older copies without deleting another site's Room data.
+    void forgetProgress(List<History> items) {
+        try {
+            PlaybackHistory index = bindingsCache().index;
+            SharedPreferences.Editor edit = dismissed.edit();
+            for (History h : items) {
+                String work = historyIdentity(index, h);
+                edit.putLong(work, Math.max(h.getCreateTime(), dismissed.getLong(work, 0)));
+            }
+            edit.apply();
+        } catch (JSONException invalid) {
+            // A corrupt binding must not prevent deletion of the physical history.
+        }
+    }
+
     public JSONObject shelf() throws Exception {
         String source = catalog.active();
         int cid = catalog.cid(source);
-        BindingsCache bindingData = bindingsCache();
-        Map<String, JSONObject> followsMap = followsCache();
-        Map<String, History> recent = new HashMap<>();
-        Map<String, History> records = new HashMap<>();
-        if (cid >= 0) {
-            for (History h : History.get(cid)) {
-                recent.put(h.getKey(), h);
-                if (usableHistory(h)) records.put(h.getKey(), h);
-            }
-        }
-        if (!bindingData.boundCids().isEmpty()) {
-            for (int otherCid : bindingData.boundCids()) {
-                if (otherCid < 0 || otherCid == cid) continue;
-                for (History h : History.get(otherCid)) {
-                    if (usableHistory(h)) records.put(h.getKey(), h);
-                }
-            }
-        }
+        PlaybackHistory index = bindingsCache().index;
+        Map<Integer, GuanyingCatalog.Provider> known = catalog.knownSources();
         List<JSONObject> watch = new ArrayList<>();
         List<JSONObject> following = new ArrayList<>();
         List<JSONObject> toRefresh = new ArrayList<>();
-        for (JSONObject stored : followsMap.values()) {
-            String site = stored.getString("site");
-            String id = stored.getString("id");
+        List<JSONObject> subscriptions = new ArrayList<>(followsCache().values());
+        Map<String, History> records = latestHistory(index, recentHistory(index, subscriptions));
+        subscriptions.sort(Comparator.comparing((JSONObject o) -> !source.equals(o.optString("source")))
+                .thenComparing(Comparator.comparingLong((JSONObject o) -> o.optLong("followedAt")).reversed()));
+        Set<String> followed = new HashSet<>();
+        for (JSONObject stored : subscriptions) {
             boolean active = source.equals(stored.getString("source"));
-            History h = active ? recent.remove(nativeKey(cid, site, id)) : null;
-            // The native home query limits recent entries. A subscription may be older.
-            if (active && h == null) h = records.get(nativeKey(cid, site, id));
-            if (active && h == null && cid >= 0) h = AppDatabase.get().getHistoryDao().find(cid, nativeKey(cid, site, id));
+            String work = index.identity(physicalKey(stored), stored);
+            if (!followed.add(work)) continue;
+            History h = records.remove(work);
+            if (!usableHistory(h)) h = null;
+            if (!active && h != null && !LibraryEpisodes.complete(h)) {
+                JSONObject link = index.binding(h);
+                JSONObject origin = link == null ? null : link.optJSONObject("origin");
+                if (origin != null && source.equals(origin.optString("source"))) {
+                    JSONObject item = card(origin).put("followed", true).put("historyWorkKey", work);
+                    decorateProgress(item, new Progress(link, h));
+                    catalog.artwork.restore(item);
+                    watch.add(item);
+                    continue;
+                }
+            }
             JSONObject item = LibraryEpisodes.describe(card(stored), stored.getJSONArray("lines"), h, true, active);
-            item.put("updatedAt", Math.max(stored.getLong("followedAt"), h == null ? 0 : h.getCreateTime()));
-            if (active) decorateProgress(item, progress(item, records));
+            item.put("historyWorkKey", work).put("updatedAt", Math.max(stored.getLong("followedAt"), h == null ? 0 : h.getCreateTime()));
+            if (active) {
+                decorateProgress(item, h == null ? null : progressFor(index, h, stored, known));
+                toRefresh.add(stored);
+            }
             catalog.artwork.restore(item);
             String state = item.getString("state");
             if (state.equals("new") || state.equals("partial") || state.equals("ready")) watch.add(item);
             else following.add(item);
-            if (active) toRefresh.add(stored);
         }
-        Set<String> physical = new HashSet<>();
-        for (JSONArray links : bindingData.byWork().values()) {
-            JSONObject first = links.optJSONObject(0);
-            JSONObject origin = first == null ? null : first.optJSONObject("origin");
-            if (origin == null || !source.equals(origin.optString("source"))) continue;
-            Progress last = progress(origin, records);
-            if (last == null || last.history.getPosition() <= 0 || LibraryEpisodes.complete(last.history)) continue;
-            physical.add(last.history.getKey());
-            if (followsMap.containsKey(key(source, origin.optString("site"), origin.optString("id")))) continue;
-            JSONObject item = card(origin).put("followed", false);
-            decorateProgress(item, last);
+        GuanyingCatalog.Provider activeProvider = known.get(cid);
+        for (Map.Entry<String, History> entry : records.entrySet()) {
+            History h = entry.getValue();
+            if (!usableHistory(h) || LibraryEpisodes.complete(h)) continue;
+            JSONObject link = index.binding(h);
+            JSONObject origin = link == null ? null : link.optJSONObject("origin");
+            if (origin == null || !source.equals(origin.optString("source"))) {
+                if (h.getCid() != cid) continue;
+                origin = nativeCard(activeProvider, cid, h.getKey(), h.getVodName(), h.getVodPic(), h.getCreateTime());
+                if (origin == null) continue;
+            }
+            JSONObject item = card(origin).put("followed", false).put("historyWorkKey", entry.getKey());
+            decorateProgress(item, new Progress(link == null ? origin : link, h));
             catalog.artwork.restore(item);
             watch.add(item);
-        }
-        for (History h : recent.values()) {
-            if (physical.contains(h.getKey())) continue;
-            if (h.getPosition() <= 0 || LibraryEpisodes.complete(h)) continue;
-            String site = h.getSiteKey();
-            String prefix = site + AppDatabase.SYMBOL;
-            String suffix = AppDatabase.SYMBOL + cid;
-            String nativeKey = h.getKey();
-            if (!nativeKey.endsWith(suffix) || nativeKey.length() <= prefix.length() + suffix.length()) continue;
-            String id = nativeKey.substring(prefix.length(), nativeKey.length() - suffix.length());
-            Detail known = details.get(key(source, site, id));
-            if (known != null) {
-                JSONObject item = LibraryEpisodes.describe(card(known.data()), known.lines(), h, false, true);
-                if ("partial".equals(item.optString("state"))) watch.add(item.put("updatedAt", h.getCreateTime()));
-                continue;
-            }
-            JSONObject entry = new JSONObject().put("source", source).put("site", site).put("id", id)
-                    .put("title", displayTitle(h.getVodName(), id)).put("poster", h.getVodPic()).put("remarks", h.getVodRemarks())
-                    .put("meta", site)
-                    .put("state", "partial").put("label", LibraryEpisodes.partialLabel(h, true))
-                    .put("progress", LibraryEpisodes.percent(h)).put("available", true)
-                    .put("followed", false).put("playLabel", "继续播放").put("updatedAt", h.getCreateTime());
-            catalog.artwork.restore(entry);
-            watch.add(entry);
         }
         Comparator<JSONObject> recentFirst = Comparator.comparingLong((JSONObject o) -> o.optLong("updatedAt")).reversed();
         watch.sort(Comparator.comparingInt(GuanyingLibrary::priority).thenComparing(recentFirst));
@@ -872,9 +897,16 @@ public final class GuanyingLibrary {
         Map<Integer, GuanyingCatalog.Provider> known = catalog.knownSources();
         List<JSONObject> items = new ArrayList<>();
         if (history) {
-            for (History h : AppDatabase.get().getHistoryDao().findAll()) {
-                JSONObject item = nativeCard(known.get(h.getCid()), h.getCid(), h.getKey(), h.getVodName(), h.getVodPic(), h.getCreateTime());
-                if (item != null) items.add(item.put("remarks", h.getVodRemarks()).put("label", h.getPosition() <= 0 ? "尚无播放进度" :
+            PlaybackHistory index = bindingsCache().index;
+            for (Map.Entry<String, History> entry : latestHistory(index, AppDatabase.get().getHistoryDao().findAll()).entrySet()) {
+                History h = entry.getValue();
+                JSONObject link = index.binding(h);
+                JSONObject origin = link == null ? null : link.optJSONObject("origin");
+                // Reopening a history card must not replace the catalog identity with a playback mirror.
+                JSONObject item = origin != null && catalog.active().equals(origin.optString("source"))
+                        ? card(origin).put("updatedAt", h.getCreateTime())
+                        : nativeCard(known.get(h.getCid()), h.getCid(), h.getKey(), h.getVodName(), h.getVodPic(), h.getCreateTime());
+                if (item != null) items.add(item.put("historyWorkKey", entry.getKey()).put("remarks", h.getVodRemarks()).put("label", h.getPosition() <= 0 ? "尚无播放进度" :
                         LibraryEpisodes.complete(h) ? "已看完" : LibraryEpisodes.partialLabel(h, true)).put("progress", LibraryEpisodes.percent(h)));
             }
         } else {

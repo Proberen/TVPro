@@ -305,7 +305,7 @@ nav {
 }
 .single-line, .card-title, .card-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-#screen { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; scroll-padding: 2.2rem 0 2.2rem; }
+#screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow-y: auto; overflow-x: hidden; scroll-padding: 2.2rem 0 2.2rem; }
 .screen-pane { position: relative; width: 100%; min-height: 100%; contain: layout style; }
 .screen-pane[data-pane="category"],
 body.settings .screen-pane[data-pane="stage"] { height: 100%; }
@@ -329,7 +329,7 @@ body.detail #screen { scroll-padding-top: 2rem; }
 body.category #screen, body.settings #screen { overflow: hidden; }
 
 /* Hero & Detail Backdrop — Seamless Dark & Light Liquid Glass */
-.hero, .detail { position: relative; --control: var(--detail); }
+.hero, article.detail { position: relative; --control: var(--detail); }
 .hero, .detail-intro { color: #f6f8fc; background: #070a10; }
 :root[data-theme="light"] .hero,
 :root[data-theme="light"] .detail-intro { color: #0f172a; background: transparent; }
@@ -892,7 +892,7 @@ h2 { font-size: 1.68rem; line-height: 1.3; font-weight: 660; letter-spacing: -.0
 .hero-empty .state { max-width: 54rem; }
 
 /* Detail Page */
-.detail { min-height: 100%; padding-bottom: 3.8rem; }
+article.detail { min-height: 100%; padding-bottom: 3.8rem; }
 .detail-intro { position: relative; overflow: hidden; padding: 2.2rem 4.8rem 2.2rem; }
 .detail-intro .backdrop { height: 100%; }
 .detail-intro .backdrop.portrait img.hero-art {
@@ -1002,6 +1002,8 @@ h2 { font-size: 1.68rem; line-height: 1.3; font-weight: 660; letter-spacing: -.0
 .line-marks .hint { font-weight: 400; }
 .all-lines { margin-top: 1.1rem; border-top: 1px solid var(--line); }
 .route-filters, .library-tabs { display: flex; gap: .6rem; margin: 1rem 0; }
+.route-filters { overflow-x: auto; padding: .35rem; margin: .35rem 0; }
+.route-filters .chip { flex: none; font-size: 1.14rem; padding: .5rem 1rem; }
 .detail-section > .state { margin: 1.25rem 0; }
 .detail-section .section-head > .quiet { margin-left: 1.5rem; text-align: right; }
 .drawer-info, .folder-path { margin: 0 0 1.1rem; }
@@ -1075,7 +1077,7 @@ h2 { font-size: 1.68rem; line-height: 1.3; font-weight: 660; letter-spacing: -.0
 
 /* Luminous Apple Liquid Glass Focus States */
 .nav:focus, .pill:focus, .chip:focus, .group:focus, .route:focus, .source-option:focus, .icon:focus,
-.feature-tile:focus, .nas-card:focus, .nas-folder:focus {
+.feature-tile:focus {
   color: var(--on-accent);
   background: var(--control);
   border-color: transparent;
@@ -1089,12 +1091,10 @@ h2 { font-size: 1.68rem; line-height: 1.3; font-weight: 660; letter-spacing: -.0
 :root[data-theme="light"] .route:focus,
 :root[data-theme="light"] .source-option:focus,
 :root[data-theme="light"] .icon:focus,
-:root[data-theme="light"] .feature-tile:focus,
-:root[data-theme="light"] .nas-card:focus,
-:root[data-theme="light"] .nas-folder:focus {
+:root[data-theme="light"] .feature-tile:focus {
   box-shadow: 0 0 0 .14rem var(--focus-ring), 0 4px 10px rgba(15, 23, 42, .14);
 }
-.source-option:focus, .nas-card:focus, .nas-folder:focus { transform: scale(1.02); }
+.source-option:focus { transform: scale(1.02); }
 .nav:focus { transform: scale(1.02); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 4px 10px rgba(0, 0, 0, .28); }
 .card:focus { z-index: 2; }
 .card:focus .art {
@@ -1152,426 +1152,6 @@ button:disabled, button[aria-disabled="true"] {
 .live-source-list .source-option { margin: 0; }
 .settings-inline-row { display: flex; align-items: center; gap: .65rem; max-width: 54rem; }
 .settings-inline-row .source-option { flex: 1; margin: 0; }
-
-/* UGREEN NAS Local Cinema (Liquid Glass + Minimalist 网易爆米花 Style) */
-.nas .page { --control: var(--playback); }
-.nas-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 1.5rem;
-  margin-bottom: 1.65rem;
-}
-.nas-head-copy { min-width: 0; }
-.nas-subtitle { margin-top: .32rem; font-size: 1.24rem; color: var(--muted); }
-.nas-head-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; flex: none; }
-.nas-section { margin-top: 1.85rem; }
-.nas-section:first-of-type { margin-top: 0; }
-.nas-section-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: .9rem;
-}
-.nas-section-head h2 { font-size: 1.52rem; font-weight: 650; color: var(--ink); }
-.nas-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1.15rem;
-}
-.nas-grid.nas-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.nas-grid.nas-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.nas-card, .nas-folder {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: space-between;
-  min-width: 0;
-  padding: 1.25rem 1.4rem;
-  border-radius: 1.35rem;
-  text-align: left;
-  background: var(--panel);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-highlight), 0 12px 30px rgba(0, 0, 0, .18);
-  contain: layout style paint;
-}
-:root[data-theme="light"] .nas-card,
-:root[data-theme="light"] .nas-folder {
-  box-shadow: var(--glass-highlight), 0 10px 26px rgba(15, 23, 42, .08);
-}
-.nas-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .6rem;
-  width: 100%;
-}
-.nas-card-title {
-  display: block;
-  font-size: 1.48rem;
-  font-weight: 650;
-  line-height: 1.3;
-  max-width: 100%;
-}
-.nas-card-meta {
-  display: block;
-  margin-top: .28rem;
-  font-size: 1.12rem;
-  color: var(--muted);
-  max-width: 100%;
-}
-.nas-card:focus .nas-card-meta,
-.nas-folder:focus .nas-card-meta,
-.nas-card:focus .nas-pill,
-.nas-folder:focus .nas-pill { color: inherit; border-color: currentColor; background: transparent; }
-.nas-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .38rem;
-  margin-top: .78rem;
-  max-width: 100%;
-}
-.nas-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: .14rem .58rem;
-  border-radius: 999px;
-  font-size: .98rem;
-  font-weight: 620;
-  color: var(--ink);
-  background: var(--surface);
-  border: 1px solid var(--glass-border);
-}
-.nas-pill.ugreen {
-  color: var(--verified);
-  background: var(--verified-bg);
-  border-color: transparent;
-}
-.nas-card-actions {
-  display: flex;
-  align-items: center;
-  gap: .55rem;
-  margin-top: .85rem;
-}
-.nas-folder {
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-start;
-  gap: .95rem;
-  min-height: 5.4rem;
-  padding: 1rem 1.25rem;
-}
-.nas-folder svg {
-  width: 2rem;
-  height: 2rem;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: .86;
-}
-.nas-folder-body { min-width: 0; flex: 1; }
-.nas-video-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1.35rem;
-}
-.nas-video-card {
-  display: flex;
-  flex-direction: column;
-  text-align: left;
-  min-width: 0;
-  contain: layout style paint;
-}
-.nas-video-card .art { padding-top: 58%; border-radius: 1.15rem; }
-.nas-video-card .nas-placeholder {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: .4rem;
-  color: var(--muted);
-}
-.nas-video-card .nas-placeholder svg {
-  width: 2.8rem;
-  height: 2.8rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  opacity: .72;
-}
-.nas-video-card .nas-badges { margin-top: .45rem; }
-.nas-breadcrumb {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: .55rem;
-  margin: -.4rem 0 1.35rem;
-  padding: .75rem 1.15rem;
-  border-radius: 1.1rem;
-  background: var(--panel);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-highlight);
-  color: var(--muted);
-  font-size: 1.18rem;
-}
-.nas-breadcrumb strong { color: var(--ink); font-weight: 630; }
-.nas-form-panel {
-  margin-top: 1.2rem;
-  padding: 1.65rem 1.85rem;
-  border-radius: 1.45rem;
-  background: var(--panel);
-  border: 1px solid var(--glass-border-strong);
-  box-shadow: var(--glass-highlight), var(--glass-shadow);
-  max-width: 68rem;
-}
-.nas-form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem 1.25rem;
-  margin-top: 1.15rem;
-}
-.nas-field-box { display: flex; flex-direction: column; gap: .38rem; min-width: 0; }
-.nas-field-box label { font-size: 1.16rem; color: var(--muted); font-weight: 560; }
-.nas-field-box .field { width: 100%; height: 3.7rem; border-radius: .95rem; }
-.nas-proto-row { display: flex; flex-wrap: wrap; gap: .62rem; margin-top: .55rem; }
-.nas-share-presets { display: flex; flex-wrap: wrap; gap: .48rem; margin-top: .45rem; }
-.nas-tip {
-  margin-top: 1.15rem;
-  padding: .85rem 1.1rem;
-  border-radius: 1rem;
-  background: var(--surface);
-  border: 1px solid var(--glass-border);
-  font-size: 1.14rem;
-  color: var(--muted);
-  line-height: 1.5;
-}
-
-/* Detail Auto-Hit Local NAS Play Pill & Cached Episode Badge */
-.detail .actions .pill.nas-local-play {
-  background: var(--verified-bg);
-  color: var(--verified);
-  border-color: var(--verified);
-  font-weight: 660;
-}
-.detail .actions .pill.nas-local-play:focus {
-  background: var(--verified);
-  color: #06140d;
-  border-color: var(--verified);
-}
-.ep-chip.is-nas-cached {
-  border-color: var(--verified);
-}
-.ep-nas-tag {
-  flex: none;
-  margin-left: .4rem;
-  padding: .05rem .38rem;
-  border-radius: 999px;
-  font-size: .82rem;
-  font-weight: 700;
-  letter-spacing: .02em;
-  color: var(--verified);
-  background: var(--verified-bg);
-}
-.ep-chip:focus .ep-nas-tag {
-  color: inherit;
-  background: transparent;
-  border: 1px solid currentColor;
-}
-
-/* Detail -> Cache to NAS Drawer */
-.nas-cache-drawer {
-  width: min(46rem, 72vw);
-}
-.nas-cache-storage-note {
-  margin: .3rem 0 .25rem;
-  padding: .75rem 1rem;
-  border-radius: 1rem;
-  background: var(--verified-bg);
-  color: var(--verified);
-  font-size: 1.12rem;
-  font-weight: 560;
-  line-height: 1.45;
-}
-.nas-cache-line-note {
-  margin: .2rem 0 .9rem;
-  font-size: 1.12rem;
-}
-.nas-cache-nas-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .55rem;
-  margin: .45rem 0 1rem;
-}
-.nas-cache-ack {
-  color: var(--verified);
-}
-.nas-cache-batch-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin: 1.35rem 0 .6rem;
-}
-.nas-cache-batch-head h3 {
-  font-size: 1.38rem;
-  font-weight: 650;
-}
-.nas-cache-batch-tools {
-  margin: .4rem 0 .85rem;
-}
-.nas-cache-ep-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: .55rem;
-  margin-top: .45rem;
-}
-.nas-cache-ep-chip {
-  width: 100%;
-  justify-content: flex-start;
-  padding: .62rem .85rem;
-  font-size: 1.12rem;
-}
-
-/* NAS Hub Live Banner & Cache Task Queue */
-.nas-live-banner-row {
-  margin-bottom: 1.25rem;
-}
-.nas-live-banner {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: .85rem;
-  padding: .95rem 1.25rem;
-  border-radius: 1.2rem;
-  background: var(--panel);
-  border: 1px solid var(--verified);
-  box-shadow: var(--glass-highlight);
-  text-align: left;
-}
-.nas-live-text {
-  flex: 1;
-  min-width: 0;
-  font-size: 1.22rem;
-  font-weight: 580;
-  color: var(--ink);
-}
-.nas-live-banner small {
-  flex: none;
-  font-size: 1.1rem;
-  color: var(--verified);
-  font-weight: 620;
-}
-.nas-live-banner:focus .nas-live-text,
-.nas-live-banner:focus small,
-.nas-live-banner:focus .nas-pill {
-  color: inherit;
-  border-color: currentColor;
-  background: transparent;
-}
-.nas-task-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1.05rem;
-}
-.nas-task-card {
-  padding: 1.2rem 1.45rem;
-  border-radius: 1.35rem;
-  background: var(--panel);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-highlight), 0 12px 28px rgba(0, 0, 0, .18);
-  contain: layout style paint;
-}
-:root[data-theme="light"] .nas-task-card {
-  box-shadow: var(--glass-highlight), 0 10px 24px rgba(15, 23, 42, .08);
-}
-.nas-task-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-.nas-task-title-wrap {
-  min-width: 0;
-  flex: 1;
-}
-.nas-task-title {
-  display: block;
-  font-size: 1.44rem;
-  font-weight: 650;
-  color: var(--ink);
-}
-.nas-task-pills {
-  display: flex;
-  align-items: center;
-  gap: .45rem;
-  flex: none;
-}
-.nas-pill.is-err {
-  color: #f87171;
-  background: rgba(248, 113, 113, .14);
-  border-color: rgba(248, 113, 113, .32);
-}
-:root[data-theme="light"] .nas-pill.is-err {
-  color: #b91c1c;
-  background: rgba(220, 38, 38, .10);
-  border-color: rgba(220, 38, 38, .25);
-}
-.nas-task-meta {
-  margin-top: .36rem;
-  font-size: 1.12rem;
-  color: var(--muted);
-}
-.nas-task-progress {
-  position: relative;
-  height: .42rem;
-  margin-top: .85rem;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--surface);
-}
-.nas-task-fill {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--verified);
-  transform-origin: left center;
-  transform: scaleX(0);
-}
-.nas-task-card.is-failed .nas-task-fill {
-  background: #ef4444;
-}
-.nas-task-error {
-  margin-top: .58rem;
-  font-size: 1.1rem;
-  color: #f87171;
-  line-height: 1.4;
-}
-:root[data-theme="light"] .nas-task-error {
-  color: #b91c1c;
-}
-.nas-task-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: .55rem;
-  margin-top: .9rem;
-}
-.nas-task-actions .chip.primary {
-  background: var(--verified-bg);
-  color: var(--verified);
-  border-color: var(--verified);
-  font-weight: 640;
-}
-.nas-task-actions .chip.primary:focus {
-  background: var(--verified);
-  color: #06140d;
-  border-color: var(--verified);
-}
 
 button:active, button[data-press] { opacity: .68; }
 @media (prefers-reduced-motion: no-preference) {
